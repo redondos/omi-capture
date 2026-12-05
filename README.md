@@ -16,6 +16,14 @@ transcript and player beside it.
   <img src="dashboard/web/screenshots/search-390x844-light.png" width="17%" alt="Search on a phone, light">
 </p>
 
+The iOS app, also with invented status and pairing data: capturing from the pendant, and the
+upload and journal state further down the same screen.
+
+<p align="center">
+  <img src="App/screenshots/status-capturing-light.png" width="24%" alt="The iOS app capturing from the pendant, light">
+  <img src="App/screenshots/status-upload-dark.png" width="24%" alt="The iOS app's upload and journal status, dark">
+</p>
+
 The plan, the decisions behind it and the server side live in the deployment repo:
 `docs/plans/omi-pendant-capture.md` and `docs/services/omi.md` (upload contract v2). Read them on
 `origin/main`: the contract moved from v1 to v2 on 2026-11-20, and a local checkout can be behind.
