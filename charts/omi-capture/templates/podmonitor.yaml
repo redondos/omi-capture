@@ -1,0 +1,30 @@
+{{- if .Values.metrics.podMonitor.enabled }}
+{{- range $component := list "ingest" "worker" }}
+{{- if (index $.Values $component).enabled }}
+{{- $c := dict "root" $ "component" $component }}
+---
+# Counts only, never names or content.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ include "omi.fullname" $ }}-{{ $component }}
+  labels:
+    {{- include "omi.labels" $c | nindent 4 }}
+    {{- with $.Values.metrics.podMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with $.Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "omi.selectorLabels" $c | nindent 6 }}
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: {{ $.Values.metrics.podMonitor.interval }}
+{{- end }}
+{{- end }}
+{{- end }}

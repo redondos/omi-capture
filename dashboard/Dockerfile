@@ -1,8 +1,6 @@
 # omi-dashboard: Svelte app (web/) + Python API (api/) in one image.
-# Source of truth: github.com/redondos/omi-capture, dashboard/. Copied into
-# the deployment repo's docker/omi-dashboard/ by dashboard/dev/sync-to-deploy.sh and
-# built in-cluster there. The build runs svelte-check, the web build and the
-# API test suite; any failure fails the build.
+# Build from the repository root: docker build dashboard/. The build runs
+# svelte-check, the web build and the API test suite; any failure fails the build.
 FROM docker.io/oven/bun:1.3.14-slim AS web
 WORKDIR /web
 COPY web/package.json web/bun.lock ./

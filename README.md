@@ -77,13 +77,14 @@ The reference deployment runs the server side on a single-node Kubernetes cluste
 Cloudflare Access for the phone's off-LAN uploads, with NFS storage and Prometheus alerts.
 
 **What is in this repository:** the iOS app (`App/`, `Sources/OmiCaptureKit/`), the server
-(`server/`: ingest, worker, canary, archiver, one image) and the dashboard (`dashboard/`).
-Deployment manifests are not included yet.
+(`server/`: ingest, worker, canary, archiver, one image), the dashboard (`dashboard/`) and a Helm
+chart that deploys both on Kubernetes (`charts/omi-capture/`).
 
 ## Run your own server
 
 [`server/README.md`](server/README.md) has the details: build commands, settings, secrets, the
-storage layout and the upload contract. Besides the two images from this repository you need:
+storage layout and the upload contract; [`charts/omi-capture/`](charts/omi-capture/README.md)
+deploys it on Kubernetes. Besides the two images from this repository you need:
 
 - **A speech-to-text service** the worker can reach at `OMI_SPEECH_URL`, serving both the
   OpenAI-compatible `POST /v1/audio/transcriptions` (with word timestamps) and LocalAI's
@@ -359,8 +360,8 @@ uv venv -p 3.12 .venv && uv pip install -p .venv/bin/python -r requirements.txt
 .venv/bin/python ../dev/make_synthetic.py /tmp/omi-synth  # invented data, needs ffmpeg
 ```
 
-It deploys from the deployment repo: `dashboard/dev/sync-to-deploy.sh <worktree>` copies the
-source to `docker/omi-dashboard/`, whose `build.sh` builds the image in-cluster.
+`docker build dashboard/` builds the image (it runs svelte-check, the web build and the API
+tests); the Helm chart deploys it next to the server.
 
 ## Sources for the protocol
 

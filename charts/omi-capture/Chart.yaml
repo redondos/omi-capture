@@ -1,0 +1,10 @@
+apiVersion: v2
+name: omi-capture
+description: Server side of omi-capture - upload endpoint, transcription worker, dashboard, off-site archive and canary for an Omi pendant.
+type: application
+version: 0.1.0
+appVersion: "0.10.0"
+home: https://github.com/redondos/omi-capture
+sources:
+  - https://github.com/redondos/omi-capture
+kubeVersion: ">=1.27.0-0"

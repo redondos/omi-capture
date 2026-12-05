@@ -1,0 +1,27 @@
+# Every component on, for helm lint / template in CI.
+image:
+  server: {repository: registry.example.com/omi-capture-server, tag: "0.10.0"}
+  dashboard: {repository: registry.example.com/omi-capture-dashboard, tag: "0.10.0"}
+timezone: America/New_York
+commonAnnotations:
+  example.com/owner: me
+ingress:
+  className: nginx
+  hosts: [omi.example.com, omi.example.home]
+  tls:
+    - secretName: omi-tls
+      hosts: [omi.example.com]
+worker:
+  transcriptNote: "Spanish may appear as English"
+dashboard:
+  prometheusUrl: http://prometheus:9090
+archive:
+  enabled: true
+  bucket: omi-archive
+  publicKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+canary:
+  enabled: true
+  ingestPublicKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+metrics:
+  podMonitor: {enabled: true}
+  prometheusRule: {enabled: true}

@@ -1,0 +1,219 @@
+# Default values for omi-capture. Every process runs as uid/gid 10001 with a read-only root
+# filesystem, and all of them share one ReadWriteMany volume mounted at /data.
+# Images are not published: build them from this repository (see the chart README).
+
+# Names default to the release name: <release>-ingest, <release>-worker, <release>-dashboard, ...
+fullnameOverride: ""
+# app.kubernetes.io/part-of on every object; defaults to the release name.
+partOf: ""
+# Added to the metadata of every object the chart renders.
+commonAnnotations: {}
+
+image:
+  server:
+    repository: omi-capture-server
+    # Defaults to the chart's appVersion.
+    tag: ""
+    pullPolicy: IfNotPresent
+  dashboard:
+    repository: omi-capture-dashboard
+    tag: ""
+    pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Local day boundaries for transcripts and the dashboard (IANA name).
+timezone: UTC
+
+persistence:
+  # Use a claim you manage (e.g. a static NFS PersistentVolume). When empty, the chart creates
+  # <release>-data and keeps it on uninstall (helm.sh/resource-policy: keep).
+  existingClaim: ""
+  storageClass: ""
+  accessModes: [ReadWriteMany]
+  size: 100Gi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  # Makes mounted secret files (mode 0440) readable by uid 10001.
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+ingest:
+  enabled: true
+  # Secret with the HPKE private key and one device-<name> token per phone (server/README.md, "Secrets").
+  secretName: omi-ingest
+  replicas: 1
+  # Chunk writes are first-writer-wins hard links, so two pods during a rollout are safe.
+  strategy:
+    type: RollingUpdate
+  deploymentAnnotations: {}
+  podAnnotations: {}
+  podLabels: {}
+  extraEnv: []
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  service:
+    type: ClusterIP
+    port: 8080
+
+worker:
+  enabled: true
+  # Must serve POST /v1/audio/transcriptions and /v1/audio/diarization (server/README.md, "Speech-to-text").
+  speechUrl: http://speech:8001
+  speechModel: stt
+  # Written into every transcript; name the model and server version you run.
+  modelLabel: unknown
+  # Seconds between inbox drains (the dashboard shows the countdown).
+  batchInterval: 1800
+  speakerThreshold: 0.5
+  # Appended to each transcript's footer, e.g. a known limit of the model.
+  transcriptNote: ""
+  podAnnotations: {}
+  podLabels: {}
+  extraEnv: []
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+dashboard:
+  enabled: true
+  # Secret with session-key and enrollment-token (server/README.md, "Secrets").
+  secretName: omi-dashboard
+  # Comma-separated origins the dashboard answers on; other hosts get a redirect to the first.
+  # Passkeys are bound to rpId. Default: https://<first ingress host> and that host.
+  origins: ""
+  rpId: ""
+  # Optional: status, battery history and alerts come from here.
+  prometheusUrl: ""
+  podAnnotations: {}
+  podLabels: {}
+  extraEnv: []
+  resources:
+    requests:
+      cpu: 20m
+      memory: 96Mi
+    limits:
+      cpu: "1"
+      memory: 384Mi
+  service:
+    type: ClusterIP
+    port: 8080
+
+# One Ingress per service on the same hosts: /v2/chunks and /v2/heartbeat (Exact) go to
+# ingest, everything else (Prefix /) to the dashboard.
+ingress:
+  enabled: true
+  className: ""
+  hosts:
+    - omi.example.com
+  tls: []
+  #  - secretName: omi-tls
+  #    hosts: [omi.example.com]
+  ingest:
+    # Chunks are 120-240 KB and the server refuses more than 4 MiB. A phone draining a long
+    # offline buffer sends a few hundred chunks a minute.
+    annotations:
+      nginx.ingress.kubernetes.io/proxy-body-size: "5m"
+      nginx.ingress.kubernetes.io/limit-rpm: "300"
+  dashboard:
+    annotations:
+      nginx.ingress.kubernetes.io/proxy-body-size: "64k"
+      nginx.ingress.kubernetes.io/limit-rpm: "600"
+
+archive:
+  enabled: false
+  # Backblaze B2 bucket and the owner's X25519 public key (raw, base64) the archiver seals to.
+  bucket: ""
+  publicKey: ""
+  # Secret with the B2 application key (server/README.md, "Secrets"): write and list only.
+  secretName: omi-archive-b2
+  podLabels: {}
+  extraEnv: []
+  archiver:
+    schedule: "41 * * * *"
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+  verify:
+    schedule: "17 4 * * *"
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+  # Removes archived copies of chunks deleted in the dashboard. Its key can list and delete only.
+  delete:
+    enabled: true
+    suspend: true
+    schedule: "53 * * * *"
+    secretName: omi-archive-b2-delete
+    resources:
+      requests:
+        cpu: 10m
+        memory: 48Mi
+      limits:
+        cpu: 250m
+        memory: 128Mi
+
+canary:
+  enabled: false
+  schedule: "23 * * * *"
+  # Where the canary uploads. Default: the ingest Service. Point it at the public hostname to
+  # cover the ingress too.
+  url: ""
+  # The ingest service's HPKE public key (python /app/ingest.py pubkey). Not secret.
+  ingestPublicKey: ""
+  # Only this key of the ingest secret is mounted.
+  tokenSecret:
+    name: omi-ingest
+    key: device-canary
+  timeout: 600
+  podLabels: {}
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+metrics:
+  # Prometheus Operator PodMonitors for ingest and worker (port 9090, /metrics).
+  podMonitor:
+    enabled: false
+    labels: {}
+    interval: 30s
+  # Generic alert rules; see templates/prometheusrule.yaml.
+  prometheusRule:
+    enabled: false
+    labels: {}

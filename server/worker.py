@@ -91,6 +91,8 @@ class Settings:
     pause: float
     threshold: float
     tz: ZoneInfo
+    # Appended to the transcript footer, e.g. a known limit of the model for the speaker's language.
+    transcript_note: str = ""
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -105,6 +107,7 @@ class Settings:
             pause=float(e("OMI_PAUSE", "2")),
             threshold=float(e("OMI_SPEAKER_THRESHOLD", "0.5")),
             tz=ZoneInfo(e("OMI_TZ", "UTC")),
+            transcript_note=e("OMI_TRANSCRIPT_NOTE", "").strip(),
         )
 
 
@@ -471,7 +474,7 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def render_md(doc: dict, tz: ZoneInfo) -> str:
+def render_md(doc: dict, tz: ZoneInfo, note: str = "") -> str:
     start = datetime.fromtimestamp(doc["start_ts"], tz=timezone.utc).astimezone(tz)
     names = {s["index"]: s["name"] for s in doc["speakers"]}
     lines = [f"# {start:%Y-%m-%d %H:%M:%S %Z} ({doc['device']}, {doc['audio_seconds']:.0f} s)", ""]
@@ -492,7 +495,8 @@ def render_md(doc: dict, tz: ZoneInfo) -> str:
         who = names.get(t["speaker"], "Unknown")
         lines.append(f"**{who}** [{at(t['start'])}]: {t['text']}")
     lines += [f"**Bookmark** [{at(m)}]" for m in marks]
-    lines += ["", f"_Machine transcript ({doc['model']['label']})._", ""]
+    note = f"; {note}" if note else ""
+    lines += ["", f"_Machine transcript ({doc['model']['label']}){note}._", ""]
     return "\n".join(lines)
 
 
@@ -618,7 +622,7 @@ class Worker:
     def write_transcript(self, tdir: Path, chunk_id: str, doc: dict) -> None:
         doc_bytes = json.dumps(doc, ensure_ascii=False, indent=1).encode()
         _write_atomic(tdir / f"{chunk_id}.json", doc_bytes)
-        _write_atomic(tdir / f"{chunk_id}.md", render_md(doc, self.s.tz).encode())
+        _write_atomic(tdir / f"{chunk_id}.md", render_md(doc, self.s.tz, self.s.transcript_note).encode())
         manifest_path = tdir / "_manifest.json"
         try:
             manifest = json.loads(manifest_path.read_text())

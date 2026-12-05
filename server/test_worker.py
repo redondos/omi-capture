@@ -152,6 +152,21 @@ class SpeakerNameTest(unittest.TestCase):
         self.assertEqual(names, {0: ("Speaker 1", None), 1: ("Speaker 2", None)})
 
 
+class RenderMdNote(unittest.TestCase):
+    DOC = {"start_ts": 1796400000, "device": "iphone", "audio_seconds": 60, "speakers": [],
+           "turns": [], "model": {"label": "m"}}
+
+    def footer(self, *note):
+        return worker.render_md(self.DOC, ZoneInfo("UTC"), *note).splitlines()[-1]
+
+    def test_footer_without_note(self):
+        self.assertEqual(self.footer(), "_Machine transcript (m)._")
+
+    def test_footer_with_note(self):
+        self.assertEqual(self.footer("Spanish may appear as English"),
+                         "_Machine transcript (m); Spanish may appear as English._")
+
+
 class WorkerCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

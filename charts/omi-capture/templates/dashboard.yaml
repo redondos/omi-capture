@@ -1,0 +1,106 @@
+{{- if .Values.dashboard.enabled }}
+{{- $c := dict "root" . "component" "dashboard" }}
+# Owner-only web dashboard (passkey, TOTP fallback). Reads the whole share; writes only
+# deletions/, control/ and dashboard/. One replica, Recreate: dashboard/auth.json has one writer.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  {{- include "omi.metadata" $c | nindent 2 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "omi.selectorLabels" $c | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omi.podLabels" $c | nindent 8 }}
+        {{- with .Values.dashboard.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.dashboard.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "omi.podSpecCommon" . | nindent 6 }}
+      containers:
+        - name: dashboard
+          image: {{ .Values.image.dashboard.repository }}:{{ .Values.image.dashboard.tag | default .Chart.AppVersion }}
+          imagePullPolicy: {{ .Values.image.dashboard.pullPolicy }}
+          env:
+            - name: OMI_DATA
+              value: /data
+            - name: OMI_TZ
+              value: {{ .Values.timezone | quote }}
+            {{- with .Values.dashboard.prometheusUrl }}
+            - name: OMI_PROM_URL
+              value: {{ . | quote }}
+            {{- end }}
+            - name: OMI_DASH_ORIGINS
+              value: {{ include "omi.dashboardOrigins" . | quote }}
+            - name: OMI_DASH_RP_ID
+              value: {{ include "omi.dashboardRpId" . | quote }}
+            - name: OMI_DASH_SECRETS
+              value: /etc/omi-dashboard
+            - name: OMI_BATCH_INTERVAL
+              value: {{ .Values.worker.batchInterval | toString | quote }}
+            {{- with .Values.dashboard.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 60
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.dashboard.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: secrets
+              mountPath: /etc/omi-dashboard
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "omi.claim" . }}
+        - name: secrets
+          secret:
+            secretName: {{ .Values.dashboard.secretName }}
+            defaultMode: 0440
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  {{- include "omi.metadata" $c | nindent 2 }}
+spec:
+  type: {{ .Values.dashboard.service.type }}
+  selector:
+    {{- include "omi.selectorLabels" $c | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.dashboard.service.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

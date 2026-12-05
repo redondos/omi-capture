@@ -1,0 +1,78 @@
+{{- if .Values.ingress.enabled }}
+{{- $full := include "omi.fullname" . }}
+{{- if .Values.ingest.enabled }}
+{{- $c := dict "root" . "component" "ingest" }}
+# Only the two upload routes reach ingest; its ops port is never exposed. Exact beats the
+# dashboard's Prefix /, so uploads never land on the dashboard.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $full }}-ingest
+  labels:
+    {{- include "omi.labels" $c | nindent 4 }}
+  {{- $ann := merge (dict) (.Values.commonAnnotations | default dict) (.Values.ingress.ingest.annotations | default dict) }}
+  {{- with $ann }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range .Values.ingress.hosts }}
+    - host: {{ . | quote }}
+      http:
+        paths:
+          {{- range list "/v2/chunks" "/v2/heartbeat" }}
+          - path: {{ . }}
+            pathType: Exact
+            backend:
+              service:
+                name: {{ $full }}-ingest
+                port:
+                  number: {{ $.Values.ingest.service.port }}
+          {{- end }}
+    {{- end }}
+{{- end }}
+{{- if .Values.dashboard.enabled }}
+{{- $c := dict "root" . "component" "dashboard" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $full }}-dashboard
+  labels:
+    {{- include "omi.labels" $c | nindent 4 }}
+  {{- $ann := merge (dict) (.Values.commonAnnotations | default dict) (.Values.ingress.dashboard.annotations | default dict) }}
+  {{- with $ann }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range .Values.ingress.hosts }}
+    - host: {{ . | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $full }}-dashboard
+                port:
+                  number: {{ $.Values.dashboard.service.port }}
+    {{- end }}
+{{- end }}
+{{- end }}

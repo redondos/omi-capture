@@ -1,0 +1,92 @@
+{{- if .Values.metrics.prometheusRule.enabled }}
+{{- $full := include "omi.fullname" . }}
+{{- $ns := .Release.Namespace }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- include "omi.labels" (dict "root" . "component" "alerts") | nindent 4 }}
+    {{- with .Values.metrics.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  groups:
+    - name: {{ $full }}
+      rules:
+        # The newest heartbeat said capturing and none has arrived for 30 min.
+        - alert: OmiDeviceSilent
+          expr: |
+            max by (device) (omi_ingest_heartbeat_capturing{namespace="{{ $ns }}"}) == 1
+              and on (device)
+            (time() - max by (device) (omi_ingest_heartbeat_sent_timestamp_seconds{namespace="{{ $ns }}"})) > 1800
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Omi app on {{ "{{" }} $labels.device {{ "}}" }} went silent while capturing"
+        - alert: OmiPendantBatteryLow
+          expr: |
+            max by (device) (omi_ingest_pendant_battery_percent{namespace="{{ $ns }}"}) < 15
+              and on (device)
+            max by (device) (omi_ingest_heartbeat_capturing{namespace="{{ $ns }}"}) == 1
+              unless on (device)
+            max by (device) (omi_ingest_pendant_charging{namespace="{{ $ns }}"}) == 1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Omi pendant on {{ "{{" }} $labels.device {{ "}}" }} below 15% battery while capturing"
+        # The worker drains every batchInterval; two hours of backlog means it is not draining.
+        - alert: OmiTranscribeBacklog
+          expr: max(omi_worker_oldest_pending_age_seconds{namespace="{{ $ns }}"}) > 2 * 3600
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Omi chunks have waited over 2 h for transcription"
+        - alert: OmiChunkQuarantined
+          expr: increase(omi_worker_chunks_total{namespace="{{ $ns }}", result="quarantined"}[1h]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "A chunk failed transcription 3 times and was moved, untouched, to failed/"
+        - alert: OmiWorkerDown
+          expr: absent(up{namespace="{{ $ns }}", pod=~"{{ $full }}-worker-.*"} == 1)
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $full }}-worker is not being scraped"
+        {{- range $job := list (list .Values.canary.enabled "canary" "3 * 3600 + 900") (list .Values.archive.enabled "archiver" "3 * 3600 + 900") (list .Values.archive.enabled "archive-verify" "26 * 3600") }}
+        {{- if index $job 0 }}
+        - alert: Omi{{ index $job 1 | replace "-" " " | title | replace " " "" }}Stale
+          expr: |
+            (
+              time() - max by (namespace, cronjob) (
+                kube_cronjob_status_last_successful_time{namespace="{{ $ns }}", cronjob="{{ $full }}-{{ index $job 1 }}"} > 0
+                  or
+                kube_cronjob_created{namespace="{{ $ns }}", cronjob="{{ $full }}-{{ index $job 1 }}"}
+              )
+            ) > {{ index $job 2 }}
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "CronJob {{ $full }}-{{ index $job 1 }} has not succeeded recently"
+        {{- end }}
+        {{- end }}
+        {{- if .Values.dashboard.enabled }}
+        - alert: OmiDashboardDown
+          expr: kube_deployment_status_replicas_available{namespace="{{ $ns }}", deployment="{{ $full }}-dashboard"} < 1
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $full }}-dashboard has no available replica"
+        {{- end }}
+{{- end }}

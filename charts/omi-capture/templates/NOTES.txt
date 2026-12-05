@@ -1,0 +1,7 @@
+omi-capture {{ .Chart.AppVersion }} installed as {{ include "omi.fullname" . }}.
+{{- if .Values.ingress.enabled }}
+
+Pair the phone with: url https://{{ first .Values.ingress.hosts }}, the ingest public key
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "omi.fullname" . }}-ingest -- python /app/ingest.py pubkey
+and the device token from secret/{{ .Values.ingest.secretName }}.
+{{- end }}

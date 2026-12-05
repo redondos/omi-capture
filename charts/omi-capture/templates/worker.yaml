@@ -1,0 +1,89 @@
+{{- if .Values.worker.enabled }}
+{{- $c := dict "root" . "component" "worker" }}
+# Drains inbox/ every batchInterval through the speech-to-text service, names enrolled voices
+# and files audio/, transcripts/ and each day's _manifest.json. One writer (Recreate): the
+# manifest is read-modify-write, and a chunk leaves the inbox only once filed.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  {{- include "omi.metadata" $c | nindent 2 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "omi.selectorLabels" $c | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omi.podLabels" $c | nindent 8 }}
+        {{- with .Values.worker.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.worker.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "omi.podSpecCommon" . | nindent 6 }}
+      containers:
+        - name: worker
+          image: {{ include "omi.serverImage" . }}
+          imagePullPolicy: {{ .Values.image.server.pullPolicy }}
+          command: ["python", "/app/worker.py"]
+          env:
+            - name: OMI_DATA
+              value: /data
+            - name: OMI_SPEECH_URL
+              value: {{ .Values.worker.speechUrl | quote }}
+            - name: OMI_SPEECH_MODEL
+              value: {{ .Values.worker.speechModel | quote }}
+            - name: OMI_MODEL_LABEL
+              value: {{ .Values.worker.modelLabel | quote }}
+            - name: OMI_BATCH_INTERVAL
+              value: {{ .Values.worker.batchInterval | toString | quote }}
+            - name: OMI_SPEAKER_THRESHOLD
+              value: {{ .Values.worker.speakerThreshold | toString | quote }}
+            - name: OMI_TZ
+              value: {{ .Values.timezone | quote }}
+            {{- with .Values.worker.transcriptNote }}
+            - name: OMI_TRANSCRIPT_NOTE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.worker.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 60
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "omi.claim" . }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+{{- end }}

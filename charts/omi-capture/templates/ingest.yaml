@@ -1,0 +1,113 @@
+{{- if .Values.ingest.enabled }}
+{{- $c := dict "root" . "component" "ingest" }}
+# Write-only upload endpoint: opens HPKE-sealed chunks and heartbeats from the phone and stores
+# them under inbox/. No route reads or lists anything. Ops port 9090: /healthz, /metrics.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  {{- include "omi.metadata" $c | nindent 2 }}
+  {{- with .Values.ingest.deploymentAnnotations }}
+  {{- if not $.Values.commonAnnotations }}
+  annotations:
+  {{- end }}
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  replicas: {{ .Values.ingest.replicas }}
+  {{- with .Values.ingest.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "omi.selectorLabels" $c | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "omi.podLabels" $c | nindent 8 }}
+        {{- with .Values.ingest.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.ingest.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "omi.podSpecCommon" . | nindent 6 }}
+      containers:
+        - name: ingest
+          image: {{ include "omi.serverImage" . }}
+          imagePullPolicy: {{ .Values.image.server.pullPolicy }}
+          env:
+            - name: OMI_INBOX
+              value: /data/inbox
+            - name: OMI_SECRETS_DIR
+              value: /etc/omi
+            {{- with .Values.ingest.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          # /healthz fails while the inbox is missing or not writable; the phone keeps chunks
+          # until they are acknowledged, so not-ready loses nothing.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 15
+            failureThreshold: 2
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 30
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.ingest.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data/inbox
+              subPath: inbox
+            - name: secrets
+              mountPath: /etc/omi
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "omi.claim" . }}
+        - name: secrets
+          secret:
+            secretName: {{ .Values.ingest.secretName }}
+            defaultMode: 0440
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  {{- include "omi.metadata" $c | nindent 2 }}
+spec:
+  type: {{ .Values.ingest.service.type }}
+  selector:
+    {{- include "omi.selectorLabels" $c | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.ingest.service.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

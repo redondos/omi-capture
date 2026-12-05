@@ -20,6 +20,10 @@ docker build -t <registry>/omi-server:<tag> server/
 docker build -t <registry>/omi-dashboard:<tag> dashboard/
 ```
 
+Build for the cluster's architecture (`--platform linux/amd64` from an Apple Silicon Mac). Both
+builds run their test suites and fail on any failure. To deploy on Kubernetes, use the Helm chart in
+[`charts/omi-capture/`](../charts/omi-capture/README.md).
+
 ## What else you need
 
 | Need | Requirement |
@@ -85,6 +89,7 @@ reachable by the worker alone, and keep LocalAI's request logging off.
 | `OMI_MODEL_LABEL` | `unknown` | worker: written into each transcript, e.g. `parakeet-tdt-0.6b-v3` |
 | `OMI_BATCH_INTERVAL` | `1800` | worker: seconds between batches, so the speech model can unload |
 | `OMI_SPEAKER_THRESHOLD` | `0.5` | worker: cosine similarity needed to name a speaker |
+| `OMI_TRANSCRIPT_NOTE` | unset | worker: appended to each transcript's footer, e.g. a known limit of the model for your language |
 | `OMI_TZ` | `UTC` | worker, dashboard: the zone that defines a "day" |
 | `OMI_ARCHIVE_PUBKEY` | required | archiver: base64 X25519 public key |
 | `OMI_B2_BUCKET`, `OMI_B2_SECRETS` | `omi-archive`, `/etc/omi-b2` | archiver |

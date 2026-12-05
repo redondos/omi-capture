@@ -1,0 +1,90 @@
+{{- if .Values.archive.enabled }}
+{{- $cm := dict "root" . "component" "archiver" "name" "archive" }}
+# The owner's archive public key. Not secret: the archiver can seal to it but never open what
+# it sealed; the private key stays with the owner.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  {{- include "omi.metadata" $cm | nindent 2 }}
+data:
+  archive-pubkey: {{ required "archive.publicKey is required" .Values.archive.publicKey | quote }}
+{{- $jobs := list
+  (dict "component" "archiver" "mode" "archive" "cfg" .Values.archive.archiver "deadline" 3000 "secret" .Values.archive.secretName "readOnly" false "suspend" false)
+  (dict "component" "archive-verify" "mode" "verify" "cfg" .Values.archive.verify "deadline" 1800 "secret" .Values.archive.secretName "readOnly" true "suspend" false) }}
+{{- if .Values.archive.delete.enabled }}
+{{- $jobs = append $jobs (dict "component" "archive-delete" "mode" "delete" "cfg" .Values.archive.delete "deadline" 1800 "secret" .Values.archive.delete.secretName "readOnly" false "suspend" .Values.archive.delete.suspend) }}
+{{- end }}
+{{- range $jobs }}
+{{- $c := dict "root" $ "component" .component }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  {{- include "omi.metadata" $c | nindent 2 }}
+spec:
+  {{- if .suspend }}
+  suspend: true
+  {{- end }}
+  schedule: {{ .cfg.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ .deadline }}
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            {{- include "omi.podLabels" $c | nindent 12 }}
+            {{- with $.Values.archive.podLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+        spec:
+          restartPolicy: Never
+          {{- include "omi.podSpecCommon" $ | nindent 10 }}
+          containers:
+            - name: {{ .mode }}
+              image: {{ include "omi.serverImage" $ }}
+              imagePullPolicy: {{ $.Values.image.server.pullPolicy }}
+              command: ["python", "/app/archiver.py", {{ .mode | quote }}]
+              env:
+                - name: OMI_DATA
+                  value: /data
+                - name: OMI_B2_BUCKET
+                  value: {{ required "archive.bucket is required" $.Values.archive.bucket | quote }}
+                - name: OMI_ARCHIVE_PUBKEY
+                  valueFrom:
+                    configMapKeyRef:
+                      name: {{ include "omi.fullname" $ }}-archive
+                      key: archive-pubkey
+                {{- with $.Values.archive.extraEnv }}
+                {{- toYaml . | nindent 16 }}
+                {{- end }}
+              securityContext:
+                {{- toYaml $.Values.containerSecurityContext | nindent 16 }}
+              resources:
+                {{- toYaml .cfg.resources | nindent 16 }}
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+                  {{- if .readOnly }}
+                  readOnly: true
+                  {{- end }}
+                - name: b2
+                  mountPath: /etc/omi-b2
+                  readOnly: true
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: {{ include "omi.claim" $ }}
+                {{- if .readOnly }}
+                readOnly: true
+                {{- end }}
+            - name: b2
+              secret:
+                secretName: {{ .secret }}
+                defaultMode: 0440
+{{- end }}
+{{- end }}

@@ -1,0 +1,84 @@
+{{- if .Values.canary.enabled }}
+{{- $c := dict "root" . "component" "canary" }}
+# End-to-end check: uploads a synthetic two-voice chunk as device "canary", then waits for the
+# worker's transcript under canary/ and checks the speakers and words.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  {{- include "omi.metadata" $c | nindent 2 }}
+data:
+  ingest-pubkey: {{ required "canary.ingestPublicKey is required" .Values.canary.ingestPublicKey | quote }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  {{- include "omi.metadata" $c | nindent 2 }}
+spec:
+  schedule: {{ .Values.canary.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ add .Values.canary.timeout 300 }}
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            {{- include "omi.podLabels" $c | nindent 12 }}
+            {{- with .Values.canary.podLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+        spec:
+          restartPolicy: Never
+          {{- include "omi.podSpecCommon" . | nindent 10 }}
+          containers:
+            - name: canary
+              image: {{ include "omi.serverImage" . }}
+              imagePullPolicy: {{ .Values.image.server.pullPolicy }}
+              command:
+                - python
+                - /app/canary.py
+                - --url
+                - {{ .Values.canary.url | default (printf "http://%s-ingest:%v" (include "omi.fullname" .) .Values.ingest.service.port) | quote }}
+                - --token-file
+                - /etc/omi-canary/{{ .Values.canary.tokenSecret.key }}
+                - --pubkey
+                - $(OMI_INGEST_PUBKEY)
+                - --canary-dir
+                - /canary
+                - --timeout
+                - {{ .Values.canary.timeout | toString | quote }}
+              env:
+                - name: OMI_INGEST_PUBKEY
+                  valueFrom:
+                    configMapKeyRef:
+                      name: {{ include "omi.fullname" . }}-canary
+                      key: ingest-pubkey
+              securityContext:
+                {{- toYaml .Values.containerSecurityContext | nindent 16 }}
+              resources:
+                {{- toYaml .Values.canary.resources | nindent 16 }}
+              volumeMounts:
+                - name: token
+                  mountPath: /etc/omi-canary
+                  readOnly: true
+                - name: canary
+                  mountPath: /canary
+                  subPath: canary
+                  readOnly: true
+          volumes:
+            # Only the canary's own token, not the ingest private key or other devices' tokens.
+            - name: token
+              secret:
+                secretName: {{ .Values.canary.tokenSecret.name }}
+                defaultMode: 0440
+                items:
+                  - key: {{ .Values.canary.tokenSecret.key }}
+                    path: {{ .Values.canary.tokenSecret.key }}
+            - name: canary
+              persistentVolumeClaim:
+                claimName: {{ include "omi.claim" . }}
+                readOnly: true
+{{- end }}
