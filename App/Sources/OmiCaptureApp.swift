@@ -73,7 +73,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 }
 
 extension CaptureEngine {
-    /// The ingest service knows this phone as device `iphone` (the deployment repo's `docs/services/omi.md`, Pairing).
+    /// The ingest service knows this phone as device `iphone` (`server/README.md`, "Secrets").
     static func forThisPhone() throws -> CaptureEngine {
         let support = try FileManager.default.url(
             for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)

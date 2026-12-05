@@ -1,4 +1,4 @@
-"""Read-mostly access to the omi share (the deployment repo's docs/services/omi.md, "Storage layout").
+"""Read-mostly access to the omi share (server/README.md, "Storage layout").
 
 The dashboard writes only four things on the share: deletions/<chunk id>.json
 (tombstones the worker and the B2 delete job honour), control/transcribe-now,

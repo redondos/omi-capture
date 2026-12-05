@@ -38,14 +38,24 @@ and journal state.
 
 ## How it works
 
-```
-  Omi pendant                 iPhone: Omi Capture             Your server
- ─────────────               ─────────────────────           ──────────────────────────────────────
-  microphone   ── BLE ──▶     journal of 60 s chunks  HTTPS   ingest     checks and stores chunks
-  (Opus audio)                (Opus, on the phone)  ──────▶   worker     transcribes, names speakers ──▶ speech-to-text
-  clock, battery,             sealed with HPKE,               archiver   off-site copy, verified          service
-  button taps                 deleted only on a               dashboard  browse, search, play, delete
-                              verified ack                    (shared storage underneath)
+```mermaid
+flowchart TB
+  pendant(["Omi pendant"]) -- "Bluetooth LE: Opus audio" --> app["iOS app<br/>60 s chunks on the phone"]
+  app -- "HTTPS: HPKE-sealed chunks" --> proxy
+  browser(["You, in a browser"]) -- "passkey" --> proxy
+
+  subgraph server ["Your server"]
+    proxy["HTTPS reverse proxy"]
+    proxy -- "/v2/chunks, /v2/heartbeat" --> ingest["ingest"]
+    proxy -- "all other paths" --> dashboard["dashboard"]
+    ingest --> storage[("shared storage")]
+    dashboard <--> storage
+    worker["worker"] <--> storage
+    storage --> archiver["archiver"]
+  end
+
+  worker -- "transcribe, diarize" --> stt["speech-to-text<br/>LocalAI + Parakeet"]
+  archiver -- "encrypted copy" --> bucket[("Backblaze B2")]
 ```
 
 1. **Pendant to phone.** The app connects over Bluetooth Low Energy, sets the pendant's clock, and
@@ -66,11 +76,30 @@ and journal state.
 The reference deployment runs the server side on a single-node Kubernetes cluster, behind
 Cloudflare Access for the phone's off-LAN uploads, with NFS storage and Prometheus alerts.
 
-**What is in this repository:** the iOS app (`App/`, `Sources/OmiCaptureKit/`) and the dashboard
-(`dashboard/`). The ingest service, the transcription worker, the archiver and the deployment
-manifests are not published yet; they live in the author's private infrastructure repo, which
-the sections below call "the deployment repo". This repository alone does not give you a
-working server.
+**What is in this repository:** the iOS app (`App/`, `Sources/OmiCaptureKit/`), the server
+(`server/`: ingest, worker, canary, archiver, one image) and the dashboard (`dashboard/`).
+Deployment manifests are not included yet.
+
+## Run your own server
+
+[`server/README.md`](server/README.md) has the details: build commands, settings, secrets, the
+storage layout and the upload contract. Besides the two images from this repository you need:
+
+- **A speech-to-text service** the worker can reach at `OMI_SPEECH_URL`, serving both the
+  OpenAI-compatible `POST /v1/audio/transcriptions` (with word timestamps) and LocalAI's
+  `POST /v1/audio/diarization` (speaker turns and embeddings). A Whisper-only server is not
+  enough: diarization is required. The tested setup is LocalAI v4.12.1 with the `parakeet-cpp`
+  backend, Parakeet TDT 0.6B v3, Sortformer diarization and a WeSpeaker encoder, on an NVIDIA GPU
+  with about 2 GB of VRAM; the model config is in the server README.
+- **Shared storage** mounted at `/data` by every server process (on Kubernetes a ReadWriteMany
+  volume, e.g. NFS).
+- **One HTTPS hostname** that the phone can reach from anywhere, routing `/v2/chunks` and
+  `/v2/heartbeat` to ingest and everything else to the dashboard.
+- Optionally, a Backblaze B2 bucket for the encrypted off-site archive, and Prometheus for metrics
+  and alerts.
+
+In the app, pair with the server by pasting one JSON object: the server URL, its public key, the
+device token, and the Cloudflare Access token if you use one (see [Pairing](#pairing)).
 
 ## Status
 
@@ -79,7 +108,7 @@ working server.
 | M1: BLE connect, clock write, live audio to a local journal | built and unit-tested; connects and sets the clock on the owner's pendant (2026-12-02); live audio not yet seen in the journal |
 | M2: copy what the pendant recorded while the phone was away | firmware 3.0.19 only; verified on the owner's pendant 2026-12-02 (one recording, 9.7 s, decodes as audio) |
 | M3: encrypted chunk upload with acks | built and unit-tested; paired with the live server on 2026-12-02; uploads verified both on the home network and over cellular through Cloudflare Access |
-| M4: state restoration, heartbeat, force-quit warning | built and unit-tested 2026-12-02. Restoration verified on the owner's phone (process killed, iOS relaunched it, capture and uploads resumed); uploads go through a background `URLSession`. The heartbeat's server side (deployment repo PR #2260) is live since 2026-12-02 (omi-ingest 0.5.0), and the phone's heartbeats are accepted. The app also reads the pendant's battery and sends it in the heartbeat |
+| M4: state restoration, heartbeat, force-quit warning | built and unit-tested 2026-12-02. Restoration verified on the owner's phone (process killed, iOS relaunched it, capture and uploads resumed); uploads go through a background `URLSession`. The heartbeat's server side (`server/ingest.py`) is live since 2026-12-02, and the phone's heartbeats are accepted. The app also reads the pendant's battery and sends it in the heartbeat |
 | M5: speaker enrollment recording | not started |
 
 The owner's pendant ran firmware **3.0.19** on 2026-11-20, read over Bluetooth. M1 fits it: it has
@@ -145,7 +174,7 @@ so on its screen, because the same command bytes mean other things elsewhere.
 
 ## What M3 does
 
-Upload contract v2 (the deployment repo's `docs/services/omi.md`, "Upload contract v2").
+Upload contract v2 (`server/README.md`, "Upload contract v2").
 
 - **Which.** Every complete chunk in the journal, oldest file first, one at a time, as soon as the
   phone is paired. A newly sealed chunk or bringing the app to the front starts the next round.
@@ -184,14 +213,15 @@ Upload contract v2 (the deployment repo's `docs/services/omi.md`, "Upload contra
 - **Heartbeat.** At launch, when capture starts or stops, and every 5 min while it runs, the app
   posts `{sent_at, capturing, journal_chunks, journal_bytes}` to `<url>/v2/heartbeat`, sealed like
   a chunk but under its own HPKE labels (`omi-heartbeat/v2`, `omi-heartbeat`). The server raises
-  `OmiDeviceSilent` when the last heartbeat said capturing and is over 30 min old (the deployment repo's
-  PR #2260). Turning the pendant off sends `capturing: false`, so that stays quiet.
+  `OmiDeviceSilent` when the last heartbeat said capturing and is over 30 min old (an alert
+  rule on `omi_ingest_heartbeat_*`). Turning the pendant off sends `capturing: false`, so that stays quiet.
 - **Battery.** The app reads the pendant's standard Battery Level characteristic (`180F`/`2A19`),
   which firmware 3.0.19 notifies every 5 s while connected, and shows it in the Pendant section.
   Each heartbeat carries it as `"battery": <0-100>`; the key is left out while no pendant is
   connected. The firmware powers itself off below 3.5 V. Omi rates the pendant at 10-14 h of
-  continuous use. The server side (deployment repo PR #2264, not merged; image 0.5.1) stores it, exports
-  `omi_ingest_pendant_battery_percent` and raises `OmiPendantBatteryLow` below 15% while capturing.
+  continuous use. The server stores it and exports
+  `omi_ingest_pendant_battery_percent`; the reference setup raises `OmiPendantBatteryLow` below 15%
+  while capturing.
 - **Charging.** The app also reads the firmware's charging status (settings service `19B10010`,
   characteristic `19B10013`, one byte, notify). On the charger 3.0.19 stops updating the battery level
   (`battery_get_percentage` fails above 4200 mV), so the app shows "Charging" instead of the frozen
@@ -208,7 +238,7 @@ Upload contract v2 (the deployment repo's `docs/services/omi.md`, "Upload contra
 ### Pairing
 
 The app needs the server's public key, the device token for `iphone` and the Cloudflare Access
-service token (the deployment repo's `docs/services/omi.md`, "Owner setup"). The owner runs this on his Mac;
+service token (`server/README.md`, "Secrets"). The owner runs this on his Mac;
 the token goes to the clipboard and is never printed. Universal Clipboard carries it to the phone,
 where `Pair with the server` > `Paste from clipboard` > `Save` stores it in the Keychain
 (this device only, readable after first unlock).
@@ -264,6 +294,8 @@ Tests/OmiCaptureKitTests/
 App/OmiCapture.xcodeproj    The iOS app: one SwiftUI status screen on top of the kit.
 App/Sources/
 App/Info.plist              Only the background mode; the other keys are build settings.
+server/                     The receiving end: ingest, worker, canary, archiver (one image).
+dashboard/                  The web dashboard: Svelte app and Python API (one image).
 ```
 
 ## Build and test
@@ -316,7 +348,7 @@ contract between its two halves:
   paper, following the system with an override in Settings. `bun run dev:mock` serves it with
   synthetic data only.
 - `dashboard/api`: Python 3.12 stdlib server plus `webauthn`. Reads the NAS share layout
-  (the deployment repo's `docs/services/omi.md`), decodes Opus with libopus for the loudness trace, serves
+  (`server/README.md`), decodes Opus with libopus for the loudness trace, serves
   audio with Range, searches transcripts, and deletes by tombstone. Owner-only sign-in: passkey
   with a TOTP fallback.
 

@@ -1,8 +1,8 @@
 import CryptoKit
 import Foundation
 
-/// Sealing a chunk and checking the server's answer under upload contract v2 (the deployment repo's
-/// `docs/services/omi.md`, "Upload contract v2"; server side `docker/omi-ingest/wire.py`).
+/// Sealing a chunk and checking the server's answer under upload contract v2
+/// (`server/README.md`, "Upload contract v2"; server side `server/wire.py`).
 enum UploadContract {
     static let path = "v2/chunks"
     static let info = Data("omi-ingest/v2".utf8)
@@ -50,7 +50,7 @@ enum UploadContract {
     }
 
     /// What the phone tells the server about itself, sealed like a chunk but under its own labels, so
-    /// that neither can be taken for the other (the deployment repo's `docs/services/omi.md`, "Heartbeat").
+    /// that neither can be taken for the other (`server/README.md`, "Upload contract v2").
     enum Heartbeat {
         static let path = "v2/heartbeat"
         static let info = Data("omi-heartbeat/v2".utf8)

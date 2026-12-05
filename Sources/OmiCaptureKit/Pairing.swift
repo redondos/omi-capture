@@ -2,8 +2,8 @@ import CryptoKit
 import Foundation
 import Security
 
-/// What the phone needs to upload to the owner's ingest service (the deployment repo's `docs/services/omi.md`,
-/// "Owner setup", step 3). The owner pastes it as one JSON object:
+/// What the phone needs to upload to the owner's ingest service (`server/README.md`,
+/// "Secrets"). The owner pastes it as one JSON object:
 ///
 /// `{"url": "https://omi.example.com", "public_key": "<base64>", "device_token": "<token>",
 ///   "access_client_id": "<id>", "access_client_secret": "<secret>"}`

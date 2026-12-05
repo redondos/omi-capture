@@ -1,6 +1,6 @@
 import Foundation
 
-/// Header of one chunk, as upload contract v2 defines it (the deployment repo's `docs/services/omi.md` on `main`).
+/// Header of one chunk, as upload contract v2 defines it (`server/README.md`, "Upload contract v2").
 struct ChunkHeader: Equatable, Sendable {
     enum Source: String, Sendable {
         case live

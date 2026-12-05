@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a SYNTHETIC omi data tree for local dashboard development.
 
-Same layout as the NAS share (the deployment repo's docs/services/omi.md, "Storage
+Same layout as the NAS share (server/README.md, "Storage
 layout"), filled with invented content only: generated noise bursts as audio
 and bland made-up sentences as transcripts. It never reads real data.
 
