@@ -1,11 +1,22 @@
 # omi-capture
 
-iOS app that captures audio from the owner's Omi pendant (consumer CV1) over Bluetooth, for upload to
-the self-hosted `omi` namespace. It replaces the official Omi app, which cannot run without Omi's cloud.
+**Your Omi pendant, without Omi's cloud.** An iOS app that pulls audio from an
+[Omi](https://www.omi.me) pendant over Bluetooth, keeps it in a journal on the phone, and uploads it,
+end-to-end encrypted, to a server you run. There it is transcribed, archived, and browsable in a
+private web dashboard.
 
-The owner's dashboard for the pipeline, shown with invented data (`bun run dev:mock`; note the
-"synthetic sample" badge): a day as a helicorder, one line per hour, with the selected chunk's
-transcript and player beside it.
+The official Omi app does not work without Omi's cloud. This one talks to the pendant directly, and
+your audio goes nowhere but your own server.
+
+- **Live and offline audio.** Streams what the pendant hears, and copies what it recorded on its own
+  storage while the phone was away (firmware 3.0.19).
+- **Runs unattended.** Captures with the phone locked; when iOS ends the app, iOS relaunches it for
+  the pendant. A force-quit, which iOS will not undo, posts a warning.
+- **Never loses audio to a bad network.** A chunk leaves the phone only after the server proves it
+  stored it, with an acknowledgement that nobody else can forge. Until then it waits and retries.
+- **Encrypted past the TLS edge.** Chunks are sealed with HPKE to the server's key. A CDN or reverse
+  proxy in between can neither read them nor inject fake ones.
+- **Bookmarks.** Tap the pendant once to mark a moment; the transcript and the dashboard show it.
 
 <p align="center">
   <img src="dashboard/web/screenshots/today-chunk-1440x900-dark.png" width="100%" alt="Today: the day's helicorder and a chunk's transcript, dark">
@@ -15,18 +26,51 @@ transcript and player beside it.
   <img src="dashboard/web/screenshots/today-sheet-390x844-dark.png" width="17%" alt="Today on a phone, dark">
   <img src="dashboard/web/screenshots/search-390x844-light.png" width="17%" alt="Search on a phone, light">
 </p>
-
-The iOS app, also with invented status and pairing data: capturing from the pendant, and the
-upload and journal state further down the same screen.
-
 <p align="center">
   <img src="App/screenshots/status-capturing-light.png" width="24%" alt="The iOS app capturing from the pendant, light">
   <img src="App/screenshots/status-upload-dark.png" width="24%" alt="The iOS app's upload and journal status, dark">
 </p>
 
-The plan, the decisions behind it and the server side live in the deployment repo:
-`docs/plans/omi-pendant-capture.md` and `docs/services/omi.md` (upload contract v2). Read them on
-`origin/main`: the contract moved from v1 to v2 on 2026-11-20, and a local checkout can be behind.
+Every screenshot uses invented data. The dashboard shows a day as a helicorder, one line per hour,
+with the selected recording's transcript and player beside it (`bun run dev:mock`, note the
+"synthetic sample" badge). The app's status screen is shown capturing, and further down, its upload
+and journal state.
+
+## How it works
+
+```
+  Omi pendant                 iPhone: Omi Capture             Your server
+ ─────────────               ─────────────────────           ──────────────────────────────────────
+  microphone   ── BLE ──▶     journal of 60 s chunks  HTTPS   ingest     checks and stores chunks
+  (Opus audio)                (Opus, on the phone)  ──────▶   worker     transcribes, names speakers ──▶ speech-to-text
+  clock, battery,             sealed with HPKE,               archiver   off-site copy, verified          service
+  button taps                 deleted only on a               dashboard  browse, search, play, delete
+                              verified ack                    (shared storage underneath)
+```
+
+1. **Pendant to phone.** The app connects over Bluetooth Low Energy, sets the pendant's clock, and
+   writes the Opus packets it streams into 60-second chunk files. It also copies recordings the
+   pendant made while out of range.
+2. **Phone to server.** Each chunk is sealed with HPKE (X25519, ChaCha20-Poly1305) to the server's
+   public key, using a per-device secret as the pre-shared key, so only this phone can produce valid
+   chunks. The secret itself is never sent. The server answers with an acknowledgement MAC'd under
+   the same session, and only then does the phone delete the chunk. Uploads use a background
+   `URLSession`, so they finish while the app is suspended. A heartbeat every few minutes lets the
+   server alert when the phone goes quiet.
+3. **On the server.** An **ingest** service verifies and stores chunks and heartbeats. A
+   **transcription worker** turns new audio into timestamped transcripts with speaker labels,
+   through a separate speech-to-text service. An **archiver** keeps a verified off-site copy. The
+   **dashboard** (Svelte web app plus a small Python API, signed in with a passkey) reads the same
+   storage to show each day's recordings, play them, search transcripts and delete what you choose.
+
+The reference deployment runs the server side on a single-node Kubernetes cluster, behind
+Cloudflare Access for the phone's off-LAN uploads, with NFS storage and Prometheus alerts.
+
+**What is in this repository:** the iOS app (`App/`, `Sources/OmiCaptureKit/`) and the dashboard
+(`dashboard/`). The ingest service, the transcription worker, the archiver and the deployment
+manifests are not published yet; they live in the author's private infrastructure repo, which
+the sections below call "the deployment repo". This repository alone does not give you a
+working server.
 
 ## Status
 
