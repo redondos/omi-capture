@@ -3,6 +3,19 @@
 iOS app that captures audio from the owner's Omi pendant (consumer CV1) over Bluetooth, for upload to
 the self-hosted `omi` namespace. It replaces the official Omi app, which cannot run without Omi's cloud.
 
+The owner's dashboard for the pipeline, shown with invented data (`bun run dev:mock`; note the
+"synthetic sample" badge): a day as a helicorder, one line per hour, with the selected chunk's
+transcript and player beside it.
+
+<p align="center">
+  <img src="dashboard/web/screenshots/today-chunk-1440x900-dark.png" width="100%" alt="Today: the day's helicorder and a chunk's transcript, dark">
+</p>
+<p align="center">
+  <img src="dashboard/web/screenshots/days-1440x900-light.png" width="62%" alt="Days: the last 30 days, light">
+  <img src="dashboard/web/screenshots/today-sheet-390x844-dark.png" width="17%" alt="Today on a phone, dark">
+  <img src="dashboard/web/screenshots/search-390x844-light.png" width="17%" alt="Search on a phone, light">
+</p>
+
 The plan, the decisions behind it and the server side live in the deployment repo:
 `docs/plans/omi-pendant-capture.md` and `docs/services/omi.md` (upload contract v2). Read them on
 `origin/main`: the contract moved from v1 to v2 on 2026-11-20, and a local checkout can be behind.
