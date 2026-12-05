@@ -1,0 +1,313 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule-strong) transparent;
+}
+
+html {
+  height: 100%;
+  background: var(--paper);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 var(--t3) / 1.4 var(--sans);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  caret-color: var(--pen);
+  accent-color: var(--blue);
+}
+
+#app {
+  height: 100%;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+dl,
+dd,
+figure {
+  margin: 0;
+}
+
+ul,
+ol {
+  padding: 0;
+  list-style: none;
+}
+
+h1,
+h2 {
+  font: 600 var(--t5) / 1.2 var(--sans);
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+h3 {
+  font: 600 var(--t3) / 1.3 var(--sans);
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.link {
+  color: var(--blue-ink);
+  text-decoration: underline;
+  text-decoration-thickness: var(--hair);
+  text-underline-offset: 0.2em;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--blue) 30%, var(--paper));
+  color: var(--ink);
+}
+
+:focus-visible {
+  outline: var(--mark) solid var(--blue);
+  outline-offset: var(--s0);
+}
+
+time,
+.num {
+  font-family: var(--mono);
+}
+
+input,
+button,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
+  flex: none;
+  height: var(--ctl);
+  padding: 0 var(--s3);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r);
+  background: var(--paper-raised);
+  color: var(--ink);
+  font: 500 var(--t2) / 1 var(--sans);
+  white-space: nowrap;
+  transition:
+    background-color var(--fast),
+    border-color var(--fast);
+}
+
+.btn:hover:not(:disabled, [aria-disabled='true']) {
+  border-color: var(--ink);
+}
+
+.btn:disabled,
+.btn[aria-disabled='true'] {
+  opacity: 0.55;
+}
+
+.btn.icon {
+  width: var(--ctl);
+  padding: 0;
+}
+
+.btn.primary {
+  border-color: var(--blue);
+  background: var(--blue);
+  color: var(--on-accent);
+}
+
+.btn.primary:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 16%, var(--blue));
+}
+
+.btn.danger {
+  color: var(--pen-ink);
+}
+
+.btn.danger:hover:not(:disabled) {
+  border-color: var(--pen);
+}
+
+.btn.danger-fill {
+  border-color: var(--pen);
+  background: var(--pen);
+  color: var(--on-accent);
+}
+
+.btn.danger-fill:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 16%, var(--pen));
+}
+
+.field {
+  height: var(--ctl);
+  min-width: 0;
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r);
+  background: var(--paper-raised);
+  color: var(--ink);
+  font: 400 var(--t3) / 1 var(--sans);
+}
+
+.field::placeholder {
+  color: var(--ink-2);
+  opacity: 1;
+}
+
+.field.num {
+  font-family: var(--mono);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: var(--s5);
+  padding: 0 var(--s2);
+  border-radius: var(--r-s);
+  background: var(--amber-wash);
+  color: var(--amber-ink);
+  font: 500 var(--t1) / 1 var(--sans);
+  white-space: nowrap;
+}
+
+.chip.bad {
+  background: var(--pen-wash);
+  color: var(--pen-ink);
+}
+
+.i {
+  flex: none;
+  width: var(--s4);
+  height: var(--s4);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/*
+ * The ground of a stretch that is probably media: a wash and 45° hairlines one --s3 apart, under
+ * its trace on the sheet and as the key beside its name. A stop is a distance along the gradient
+ * line, so it is the px measured across the page divided by √2.
+ */
+.hatch {
+  background:
+    repeating-linear-gradient(
+      135deg,
+      transparent 0 calc(0.3536 * var(--hair)),
+      var(--hatch) calc(0.3536 * var(--hair)) calc(1.0607 * var(--hair)),
+      transparent calc(1.0607 * var(--hair)) calc(0.7071 * var(--s3))
+    ),
+    var(--shade);
+}
+
+.muted {
+  color: var(--ink-2);
+}
+
+.warn-text {
+  color: var(--amber-ink);
+}
+
+.bad-text {
+  color: var(--pen-ink);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+dialog {
+  width: min(30rem, calc(100vw - 2 * var(--s4)));
+  padding: 0;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-l);
+  background: var(--paper-raised);
+  color: var(--ink);
+}
+
+dialog::backdrop {
+  background: var(--backdrop);
+}
+
+.page {
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: var(--s6) var(--s5) var(--s8);
+}
+
+.page > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s3);
+  margin-bottom: var(--s5);
+}
+
+.page > header p {
+  color: var(--ink-2);
+}
+
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r);
+  background: var(--amber-wash);
+  color: var(--amber-ink);
+}
+
+.notice.bad {
+  background: var(--pen-wash);
+  color: var(--pen-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

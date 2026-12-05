@@ -1,0 +1,135 @@
+/*
+ * Design tokens. Light is drum paper, dark is the smoked-paper drum; both keep
+ * the same roles. Text colours (--ink, --ink-2, --pen-ink, --blue-ink,
+ * --amber-ink) clear 4.5:1 on every surface below, washes included.
+ * --ink-3, --pen, --blue and --amber are for lines and fills, not for text.
+ * --dot is the dot of a mark on a time strip and --hit the box that takes its
+ * clicks: the smallest pointer target, wider for fingers and on a phone.
+ * --shade and --hatch are the wash and the hairlines under a stretch that is
+ * probably media (the .hatch ground). --ink-mute is its trace: 3:1 on that
+ * ground, also under the hover or the selection wash, and 3:1 against --ink.
+ */
+:root {
+  color-scheme: light;
+
+  --paper: #f4f1ea;
+  --ink: #1d2430;
+  --pen: #c23b22;
+  --blue: #2f6f9f;
+  --amber: #b26f00;
+  --bar: #1d2430;
+  --on-bar: #f4f1ea;
+
+  --paper-raised: color-mix(in srgb, #fff 55%, var(--paper));
+  --paper-band: color-mix(in srgb, var(--ink) 6%, var(--paper));
+  --rule: color-mix(in srgb, var(--ink) 16%, var(--paper));
+  --rule-soft: color-mix(in srgb, var(--ink) 8%, var(--paper));
+  --rule-strong: color-mix(in srgb, var(--ink) 50%, var(--paper));
+  --ink-2: color-mix(in srgb, var(--ink) 72%, var(--paper));
+  --ink-3: color-mix(in srgb, var(--ink) 48%, var(--paper));
+  --ink-mute: color-mix(in srgb, var(--ink) 60%, var(--paper));
+  --pen-ink: color-mix(in srgb, var(--pen) 86%, var(--ink));
+  --blue-ink: color-mix(in srgb, var(--blue) 84%, var(--ink));
+  --amber-ink: color-mix(in srgb, var(--amber) 62%, var(--ink));
+  --amber-wash: color-mix(in srgb, var(--amber) 16%, var(--paper));
+  --pen-wash: color-mix(in srgb, var(--pen) 12%, var(--paper));
+  --sel: color-mix(in srgb, var(--blue) 14%, transparent);
+  --hover: color-mix(in srgb, var(--ink) 6%, transparent);
+  --shade: color-mix(in srgb, var(--ink) 5%, transparent);
+  --hatch: color-mix(in srgb, var(--ink) 26%, transparent);
+  --on-accent: var(--paper-raised);
+  --on-bar-2: color-mix(in srgb, var(--on-bar) 74%, var(--bar));
+  --backdrop: color-mix(in srgb, var(--ink) 42%, transparent);
+
+  --hair: 1px;
+  --mark: 2px;
+  --dot: 6px;
+  --s0: 2px;
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+  --s7: 32px;
+  --s8: 48px;
+
+  --t1: 0.6875rem;
+  --t2: 0.75rem;
+  --t3: 0.8125rem;
+  --t4: 0.9375rem;
+  --t5: 1.125rem;
+  --t6: 1.5rem;
+
+  --sans: 'Chivo Variable', 'Helvetica Neue', Arial, sans-serif;
+  --mono: 'Chivo Mono Variable', ui-monospace, Menlo, monospace;
+
+  --r-xs: 2px;
+  --r-s: 4px;
+  --r: 6px;
+  --r-l: 10px;
+
+  --ctl: 28px;
+  --ctl-l: 36px;
+  --ctl-xl: 40px;
+  --hit: 24px;
+  --top: 48px;
+  --strip: 56px;
+  --daybar: 44px;
+  --sheet-label: 44px;
+  --sheet-count: 40px;
+  --spark: 84px;
+  --mini: 96px;
+  --page: 68rem;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --fast: 140ms;
+  --slow: 320ms;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --paper: #15161a;
+  --ink: #e8e4da;
+  --pen: #e5694f;
+  --blue: #7fb0d8;
+  --amber: #e0a644;
+  --bar: #0e0f12;
+  --on-bar: #e8e4da;
+
+  --paper-raised: color-mix(in srgb, var(--ink) 4.5%, var(--paper));
+  --paper-band: color-mix(in srgb, var(--ink) 7.5%, var(--paper));
+  --rule: color-mix(in srgb, var(--ink) 17%, var(--paper));
+  --rule-soft: color-mix(in srgb, var(--ink) 9%, var(--paper));
+  --rule-strong: color-mix(in srgb, var(--ink) 40%, var(--paper));
+  --ink-2: color-mix(in srgb, var(--ink) 70%, var(--paper));
+  --ink-3: color-mix(in srgb, var(--ink) 46%, var(--paper));
+  --ink-mute: color-mix(in srgb, var(--ink) 52%, var(--paper));
+  --pen-ink: color-mix(in srgb, var(--pen) 75%, var(--ink));
+  --blue-ink: var(--blue);
+  --amber-ink: var(--amber);
+  --amber-wash: color-mix(in srgb, var(--amber) 16%, var(--paper));
+  --pen-wash: color-mix(in srgb, var(--pen) 16%, var(--paper));
+  --sel: color-mix(in srgb, var(--blue) 16%, transparent);
+  --hover: color-mix(in srgb, var(--ink) 7%, transparent);
+  --on-accent: var(--paper);
+  --on-bar-2: color-mix(in srgb, var(--on-bar) 70%, var(--bar));
+  --backdrop: color-mix(in srgb, #000 62%, transparent);
+}
+
+@media (pointer: coarse) {
+  :root {
+    --ctl: 36px;
+    --hit: 44px;
+  }
+}
+
+@media (max-width: 720px) {
+  :root {
+    --sheet-label: 38px;
+    --sheet-count: 0px;
+    --spark: 40px;
+    --hit: 44px;
+  }
+}

@@ -1,0 +1,28 @@
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+
+# dashboard build output
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.pyc
+
+# agent tooling state
+.omo/
+
+# private signing values (see App/Signing.xcconfig)
+App/Local.xcconfig
+
+# personal working notes and agent tooling; kept local, never published
+AGENTS.md
+**/AGENTS.md
+HANDOFF.md
+TODO.md
+PRODUCT.md
+DESIGN.md
+.impeccable/

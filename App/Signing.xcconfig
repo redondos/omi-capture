@@ -1,0 +1,11 @@
+// Signing and app identity for the OmiCapture target.
+// These defaults let the project open and build unsigned. Your own team and bundle id go in
+// App/Local.xcconfig, which is gitignored:
+//   OMI_TEAM_ID = <your Apple team id>
+//   OMI_BUNDLE_ID = <your reverse-DNS bundle id>
+// The Keychain service and the background URLSession id are derived from the bundle id, so keep
+// it stable once the app is installed.
+OMI_TEAM_ID =
+OMI_BUNDLE_ID = com.example.omi-capture
+
+#include? "Local.xcconfig"
