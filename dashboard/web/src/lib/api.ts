@@ -122,8 +122,9 @@ export const api = {
     request<DeleteResult>('DELETE', chunkPath(id), { headers: { 'X-Omi-Confirm': id } }),
   transcribeNow: () => request<{ requested_at: number }>('POST', '/transcribe-now'),
   voices: () => request<Voices>('GET', '/voices'),
-  enrollVoice: (chunk: string, speaker: number, name: string) =>
-    request<{ request: string }>('POST', '/voices/enroll', { body: { chunk, speaker, name } }),
+  /** With `not` (correcting a recognized speaker) it needs a sign-in from the last 15 minutes. */
+  enrollVoice: (chunk: string, speaker: number, name: string, not?: string) =>
+    request<{ request: string }>('POST', '/voices/enroll', { body: { chunk, speaker, name, not } }),
   /** Needs a sign-in from the last 15 minutes, like delete. */
   removeVoice: (name: string) =>
     request<{ request: string }>('POST', '/voices/remove', { body: { name } }),

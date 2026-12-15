@@ -1,12 +1,20 @@
 <script lang="ts">
   import { ApiError, api, describe, voiceOutcome } from '../lib/api';
-  import type { Chunk } from '../lib/types';
+  import { plural } from '../lib/format';
+  import { session } from '../lib/session.svelte';
+  import type { Chunk, VoiceResult } from '../lib/types';
+  import { passkeyProblem } from '../lib/webauthn';
   import Icon from './Icon.svelte';
 
   let { chunk, onchanged }: { chunk: Chunk; onchanged: () => void } = $props();
 
   let picking = $state<number | null>(null);
+  /** The name a recognized speaker was wrongly given, while correcting it. */
+  let wrong = $state<string | null>(null);
   let name = $state('');
+  const sameAsWrong = $derived(
+    wrong !== null && name.trim().toLowerCase() === wrong.toLowerCase(),
+  );
   let busy = $state(false);
   let done = $state<string | null>(null);
   let problem = $state<string | null>(null);
@@ -22,33 +30,56 @@
     }
   }
 
-  function pick(index: number): void {
+  function pick(index: number, wrongName: string | null = null): void {
     picking = index;
+    wrong = wrongName;
     name = '';
     done = null;
     problem = null;
     void loadKnown();
   }
 
-  async function save(e: SubmitEvent): Promise<void> {
+  function saved(outcome: VoiceResult): string {
+    const shown = `Saved. This recording now shows ${outcome.name ?? name.trim()}`;
+    const removed =
+      outcome.not && outcome.dropped
+        ? `; ${plural(outcome.dropped, 'sample')} of ${outcome.not} that matched this voice ${outcome.dropped === 1 ? 'was' : 'were'} removed`
+        : '';
+    return `${shown}${removed}. Older recordings are relabeled in the background.`;
+  }
+
+  // A correction removes prints of the wrong name, so the server wants a
+  // sign-in from the last 15 minutes, like Forget in Settings.
+  async function save(e: SubmitEvent, afterPasskey = false): Promise<void> {
     e.preventDefault();
     if (picking === null) return;
     busy = true;
     problem = null;
     try {
-      const { request } = await api.enrollVoice(chunk.id, picking, name.trim());
+      const { request } = await api.enrollVoice(chunk.id, picking, name.trim(), wrong ?? undefined);
       const outcome = await voiceOutcome(request);
       if (!outcome) {
         problem =
           'The worker has not answered yet. It may be busy with a batch; Settings > Voices shows when it is done.';
       } else if (outcome.status === 'ok') {
-        done = `Saved. This recording now shows ${outcome.name ?? name.trim()}; older recordings are relabeled in the background.`;
+        done = saved(outcome);
         picking = null;
+        wrong = null;
         onchanged();
       } else {
         problem = `The voice was not saved: ${outcome.reason ?? 'unknown reason'}.`;
       }
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'reauth' && !afterPasskey) {
+        try {
+          await session.passkeySignIn();
+        } catch (passkeyErr) {
+          problem = passkeyProblem(passkeyErr);
+          busy = false;
+          return;
+        }
+        return save(e, true);
+      }
       problem = describe(err);
     } finally {
       busy = false;
@@ -64,6 +95,16 @@
           <span class:stranger={!s.matched}>{s.name}</span>
           {#if s.matched}
             <small>recognized</small>
+            <button
+              class="not"
+              aria-label={`Not ${s.name}? Say who it is`}
+              title={`Not ${s.name}?`}
+              aria-expanded={picking === s.index}
+              disabled={busy}
+              onclick={() => (picking === s.index ? (picking = null) : pick(s.index, s.name))}
+            >
+              <Icon name="close" />
+            </button>
           {:else}
             <button
               class="link"
@@ -80,7 +121,11 @@
 
     {#if picking !== null}
       <form onsubmit={save}>
-        <label for="voice-name">Who is this? A new name, or one you already saved</label>
+        <label for="voice-name">
+          {wrong
+            ? `Not ${wrong}. Who is it? A new name, or one you already saved`
+            : 'Who is this? A new name, or one you already saved'}
+        </label>
         <div class="line">
           <input
             id="voice-name"
@@ -93,15 +138,19 @@
             disabled={busy}
           />
           <datalist id="voice-known">
-            {#each known as k (k)}<option value={k}></option>{/each}
+            {#each known.filter((k) => k !== wrong) as k (k)}<option value={k}></option>{/each}
           </datalist>
-          <button class="btn" disabled={busy || !name.trim()}>
+          <button class="btn" disabled={busy || !name.trim() || sameAsWrong}>
             {busy ? 'Learning the voice…' : 'Save voice'}
           </button>
         </div>
         <p class="note">
           The worker listens to this recording again to learn the voice. It takes up to a minute,
           longer while a batch is running.
+          {#if wrong}
+            Samples of {wrong} that sound like this voice are removed, so they stop naming it
+            {wrong}; older recordings are re-checked.
+          {/if}
         </p>
       </form>
     {/if}
@@ -144,6 +193,24 @@
   small {
     color: var(--ink-2);
     font: 400 var(--t1) / 1 var(--sans);
+  }
+
+  .not {
+    display: inline-grid;
+    place-items: center;
+    align-self: center;
+    width: var(--ctl-s, 2rem);
+    height: var(--ctl-s, 2rem);
+    /* Full-size tap target that does not push the line of names down. */
+    margin: -0.5rem 0 -0.5rem calc(var(--s2) * -0.5);
+    border-radius: 50%;
+    color: var(--ink-2);
+  }
+
+  .not:hover,
+  .not[aria-expanded='true'] {
+    color: var(--ink);
+    background: var(--hover);
   }
 
   .link {

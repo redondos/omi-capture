@@ -364,8 +364,9 @@ class Store:
             raise ValueError("name must be 1-40 characters")
         return text
 
-    def enroll_voice(self, api_id: str, speaker: int, name: object) -> str:
-        """Queue 'this speaker of this chunk is <name>' for omi-worker."""
+    def enroll_voice(self, api_id: str, speaker: int, name: object, wrong: object = None) -> str:
+        """Queue 'this speaker of this chunk is <name>' for omi-worker; with
+        `wrong`, 'and not <wrong>', the name it was recognized as."""
         ref = ChunkRef.parse(api_id)
         if self.is_deleted(ref):
             raise Gone(api_id)
@@ -375,10 +376,17 @@ class Store:
         if st[0] != "transcribed":
             raise ValueError("chunk is not transcribed")
         doc = self._doc(st[2]) or {}
-        if speaker not in {s.get("index") for s in doc.get("speakers") or []}:
+        current = next((s for s in doc.get("speakers") or [] if s.get("index") == speaker), None)
+        if current is None:
             raise ValueError("no such speaker in this chunk")
-        return self._voice_request("enroll", date=ref.day, chunk=ref.chunk_id, speaker=speaker,
-                                   name=self._voice_name(name))
+        fields = {"name": self._voice_name(name)}
+        if wrong is not None:
+            fields["not"] = self._voice_name(wrong)
+            if not current.get("matched") or str(current.get("name", "")).casefold() != fields["not"].casefold():
+                raise ValueError("that speaker is not recognized under that name")
+            if fields["not"].casefold() == fields["name"].casefold():
+                raise ValueError("the right name is the same as the wrong one")
+        return self._voice_request("enroll", date=ref.day, chunk=ref.chunk_id, speaker=speaker, **fields)
 
     def remove_voice(self, name: object, chunk: str | None = None) -> str:
         """Queue dropping a name, or only its print from one chunk."""
@@ -409,7 +417,8 @@ class Store:
             body = self._doc(p) or {}
             results.append({"id": p.stem, "op": body.get("op"), "status": body.get("status"),
                             "reason": body.get("reason") or None, "name": body.get("name"),
-                            "prints": body.get("prints"), "finished_at": body.get("finished_at")})
+                            "prints": body.get("prints"), "not": body.get("not"),
+                            "dropped": body.get("dropped"), "finished_at": body.get("finished_at")})
         results.sort(key=lambda r: r["finished_at"] or 0, reverse=True)
         state = self._doc(self.data / "speakers" / "relabel.json")
         relabel = None

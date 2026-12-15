@@ -274,7 +274,11 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
                 body = self._body()
                 if not isinstance(body.get("speaker"), int) or isinstance(body.get("speaker"), bool):
                     raise ValueError("speaker must be an integer")
-                rid = app.store.enroll_voice(str(body.get("chunk") or ""), body["speaker"], body.get("name"))
+                if body.get("not") is not None:
+                    # A correction removes prints of the wrong name, like remove.
+                    app.auth.require_recent(sid)
+                rid = app.store.enroll_voice(str(body.get("chunk") or ""), body["speaker"], body.get("name"),
+                                             body.get("not"))
                 return self._json(202, {"request": rid})
             if method == "POST" and path == "/api/voices/remove":
                 body = self._body()

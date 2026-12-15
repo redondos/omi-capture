@@ -14,7 +14,8 @@ from inbox/<device>/<date>/ and, per chunk:
 Voice prints (speakers/registry.json) are written by this program alone, on
 the owner's requests from the dashboard (control/voice/<id>.json): "enroll"
 re-diarizes a filed chunk and stores the embedding of the speaker the owner
-picked; "remove" drops a name or one of its prints. When the registry
+picked (with "not", the name that speaker was wrongly given loses its prints
+that match the voice); "remove" drops a name or one of its prints. When the registry
 changes, idle scans re-run diarization on older transcripts and rewrite
 those whose names change (relabel; progress in speakers/relabel.json).
 
@@ -374,6 +375,11 @@ def rename(old_speakers: list[dict], turns: list[dict], diarization: dict, regis
             out.append({"index": s["index"], "name": f"Speaker {n}", "matched": False,
                         "score": None if score is None else round(score, 3)})
     return out
+
+
+def prints_of(entry: dict) -> list[tuple[list[float], dict]]:
+    """(embedding, source) pairs of a registry name; old entries have no sources."""
+    return list(zip(entry["embeddings"], entry.get("sources") or [{}] * len(entry["embeddings"]), strict=True))
 
 
 def clean_name(name: object) -> str:
@@ -754,10 +760,20 @@ class Worker:
         return audio
 
     def enroll(self, body: dict) -> dict:
-        """Store the voice print of one speaker of a filed chunk under a name."""
+        """Store the voice print of one speaker of a filed chunk under a name.
+        With "not" (the owner's correction of a recognized speaker), the wrong
+        name first loses every print that matches this voice at the threshold:
+        those are the prints that named it, and they would keep doing so."""
         name = clean_name(body.get("name"))
         idx = int(body["speaker"])
         day, cid, path, doc = self.filed(body)
+        wrong = clean_name(body["not"]) if body.get("not") is not None else None
+        if wrong is not None:
+            if wrong.casefold() == name.casefold():
+                raise BadChunk("the right name is the same as the wrong one")
+            current = next((s for s in doc.get("speakers") or [] if s.get("index") == idx), {})
+            if not current.get("matched") or str(current.get("name", "")).casefold() != wrong.casefold():
+                raise BadChunk(f"that speaker is no longer named {wrong}")
         turns = [t for t in doc.get("turns") or [] if t.get("speaker") == idx]
         if not turns:
             raise BadChunk("that speaker says nothing in this recording")
@@ -776,13 +792,19 @@ class Worker:
         if not reg or reset:
             reg = {"version": 1, "encoder": encoder, "speakers": []}
         reg["encoder"] = encoder
+        corrected: dict = {}
+        bad = next((s for s in reg["speakers"] if wrong and s["name"].casefold() == wrong.casefold()), None)
+        if bad is not None:
+            kept = [(e, s) for e, s in prints_of(bad) if cosine(emb, e) < self.s.threshold]
+            corrected = {"not": bad["name"], "dropped": len(bad["embeddings"]) - len(kept), "not_prints": len(kept)}
+            bad["embeddings"], bad["sources"] = [e for e, _ in kept], [s for _, s in kept]
+            if not kept:
+                reg["speakers"].remove(bad)
         entry = next((s for s in reg["speakers"] if s["name"].casefold() == name.casefold()), None)
         if entry is None:
             entry = {"name": name, "embeddings": [], "sources": []}
             reg["speakers"].append(entry)
-        prints = list(zip(entry["embeddings"], entry.get("sources") or [{}] * len(entry["embeddings"]),
-                          strict=True))
-        prints = [(e, s) for e, s in prints if (s.get("chunk"), s.get("speaker")) != (cid, idx)]
+        prints = [(e, s) for e, s in prints_of(entry) if (s.get("chunk"), s.get("speaker")) != (cid, idx)]
         prints.append((emb, {"chunk": cid, "date": day, "speaker": idx, "added_at": time.time()}))
         prints = prints[-MAX_PRINTS_PER_NAME:]
         entry["name"] = name
@@ -791,7 +813,7 @@ class Worker:
         _write_atomic(self.registry_path, json.dumps(reg).encode())
         registry = load_registry(self.registry_path)
         self.relabel_doc(path, registry, registry_id(self.registry_path) or "none", True, diarization)
-        return {"name": name, "prints": len(prints), "encoder_reset": reset}
+        return {"name": name, "prints": len(prints), "encoder_reset": reset, **corrected}
 
     def remove_voice(self, body: dict) -> dict:
         """Drop a name, or only the print taken from one chunk."""
@@ -802,10 +824,8 @@ class Worker:
             raise BadChunk("no voice by that name")
         chunk = body.get("chunk")
         if chunk:
-            prints = list(zip(entry["embeddings"], entry.get("sources") or [{}] * len(entry["embeddings"]),
-                              strict=True))
-            kept = [(e, s) for e, s in prints if s.get("chunk") != chunk]
-            if len(kept) == len(prints):
+            kept = [(e, s) for e, s in prints_of(entry) if s.get("chunk") != chunk]
+            if len(kept) == len(entry["embeddings"]):
                 raise BadChunk("no print from that recording")
             entry["embeddings"], entry["sources"] = [e for e, _ in kept], [s for _, s in kept]
         if not chunk or not entry["embeddings"]:

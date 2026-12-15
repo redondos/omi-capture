@@ -147,6 +147,9 @@ export interface VoiceResult {
   reason: string | null;
   name: string | null;
   prints: number | null;
+  /** After a correction: the wrong name, and how many of its prints matched the voice and went. */
+  not: string | null;
+  dropped: number | null;
   finished_at: number | null;
 }
 

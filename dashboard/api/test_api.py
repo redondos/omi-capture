@@ -229,6 +229,20 @@ class TestVoices(Base):
                                     {"chunk": self.quiet_id, "speaker": 0, "name": "A"})[0], 410)
         self.assertEqual(self.requests(), [])
 
+    def test_correcting_a_recognized_speaker_needs_recent_auth_and_its_current_name(self):
+        self.enroll()
+        fix = {"chunk": self.loud_id, "speaker": 0, "name": "Angelo", "not": "owner"}
+        self.clock.t += 16 * 60
+        code, body, _ = self.c.req("POST", "/api/voices/enroll", fix)
+        self.assertEqual((code, body["error"]), (403, "reauth"))
+        self.clock.t -= 16 * 60
+        for bad in ({**fix, "not": "Marta"}, {**fix, "speaker": 1, "not": "Speaker 2"}, {**fix, "name": "OWNER"}):
+            self.assertEqual(self.c.req("POST", "/api/voices/enroll", bad)[0], 400, bad)
+        self.assertEqual(self.requests(), [])
+        self.assertEqual(self.c.req("POST", "/api/voices/enroll", fix)[0], 202)
+        [req] = self.requests()
+        self.assertEqual((req["op"], req["speaker"], req["name"], req["not"]), ("enroll", 0, "Angelo", "owner"))
+
     def test_voices_need_a_session_and_remove_needs_recent_auth(self):
         self.assertEqual(self.c.req("GET", "/api/voices")[0], 401)
         self.assertEqual(self.c.req("POST", "/api/voices/enroll",

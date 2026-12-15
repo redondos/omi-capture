@@ -177,13 +177,20 @@ carry embeddings.
 
 - `GET /api/voices` -> `{names: [{name, prints, sources: [{chunk, speaker, added_at}]}],
   pending: [{id, op, name, requested_at}], results: [{id, op, status: "ok"|"error",
-  reason, name, prints, finished_at}] (newest 20), relabel: {total, checked, changed,
+  reason, name, prints, not, dropped, finished_at}] (newest 20), relabel: {total, checked, changed,
   failed, done, started_at, finished_at} | null}`.
 - `POST /api/voices/enroll` `{chunk: <id>, speaker: <int index>, name: <1-40 chars>}`
   -> 202 `{request: <32 hex>}`. 400 when the chunk is not transcribed, the speaker
   index is not in it, `speaker` is not an integer, or the name is empty or too long;
   404 unknown chunk; 410 deleted chunk. Poll `GET /api/voices` until `results`
   holds the request id.
+  With `not: <name>` it corrects a recognized speaker (the X next to the name in
+  the reader): `not` must be the name that speaker carries now, with `matched`
+  true, and differ from `name`, else 400. omi-worker then drops every print of
+  `not` that matches this voice at the speaker threshold (the prints that named
+  it), removing the name when none is left, before it stores the print under
+  `name`. The result carries `not` and `dropped` (prints removed). Like remove,
+  a correction needs a sign-in from the last 15 minutes (`403 reauth`).
 - `POST /api/voices/remove` `{name[, chunk]}` -> 202 `{request}`. Needs a sign-in
   from the last 15 minutes (`403 reauth`), like delete.
 

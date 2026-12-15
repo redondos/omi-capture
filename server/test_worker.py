@@ -597,6 +597,34 @@ class VoiceTest(WorkerCase):
         self.assertEqual(manifest["chunks"][path.stem]["transcript_sha256"], worker._sha256(path.read_bytes()))
         self.assertFalse(list((self.data / "control" / "voice").glob("*.json")))
 
+    def test_correcting_a_recognized_speaker_drops_the_prints_that_named_it(self):
+        reg = self.data / "speakers" / "registry.json"
+        reg.parent.mkdir()
+        # One print of Marta is really the other voice (emb 1); the other is hers.
+        reg.write_text(json.dumps({"encoder": ENCODER, "speakers": [{"name": "Marta", "embeddings": [emb(1), emb(5)]}]}))
+        [path] = self.transcribe()
+        self.assertEqual(self.names(path), ["Speaker 1", "Marta"])
+
+        rid = self.request(op="enroll", date=path.parent.name, chunk=path.stem, speaker=1, name="Angelo", **{"not": "marta"})
+        self.worker.run_once(now=time.time())
+
+        res = self.result(rid)
+        self.assertEqual((res["status"], res["not"], res["dropped"], res["not_prints"]), ("ok", "Marta", 1, 1))
+        self.assertEqual({s["name"]: s["embeddings"] for s in self.registry()["speakers"]},
+                         {"Marta": [emb(5)], "Angelo": [emb(1)]})
+        self.assertEqual(self.names(path), ["Speaker 1", "Angelo"])
+
+    def test_a_correction_that_no_longer_fits_the_transcript_is_refused(self):
+        [path] = self.transcribe()
+        self.speech.requests.clear()
+        ref = {"op": "enroll", "date": path.parent.name, "chunk": path.stem, "speaker": 1}
+        rids = [self.request(**ref, name="Angelo", **{"not": "Marta"}),
+                self.request(**ref, name="Marta", **{"not": "marta"})]
+        self.worker.run_once(now=time.time())
+        self.assertEqual([self.result(r)["status"] for r in rids], ["error", "error"])
+        self.assertEqual(self.speech.requests, [])
+        self.assertFalse((self.data / "speakers" / "registry.json").exists())
+
     def test_relabel_keeps_the_bookmarks(self):
         start = time.time() - 600
         put_chunk(self.inbox, start_ts=start, bookmarks=[start + 0.6])
