@@ -37,6 +37,7 @@ Ops port (OMI_OPS_PORT, 9090): GET /healthz, GET /metrics.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import logging
 import math
@@ -94,6 +95,13 @@ class Settings:
     tz: ZoneInfo
     # Appended to the transcript footer, e.g. a known limit of the model for the speaker's language.
     transcript_note: str = ""
+    # Relabel backfill pacing. LocalAI's parakeet-cpp backend (v4.12.1) keeps ~10 MB per
+    # diarization and frees it only when its idle watchdog unloads the backend, after
+    # LOCALAI_WATCHDOG_IDLE_TIMEOUT (5 min in the speech chart) with no request. So after
+    # relabel_batch diarizations the backfill waits until relabel_rest seconds have passed
+    # without any speech call from this worker; relabel_rest must exceed that timeout.
+    relabel_batch: int = 60
+    relabel_rest: float = 420.0
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -109,6 +117,8 @@ class Settings:
             threshold=float(e("OMI_SPEAKER_THRESHOLD", "0.5")),
             tz=ZoneInfo(e("OMI_TZ", "UTC")),
             transcript_note=e("OMI_TRANSCRIPT_NOTE", "").strip(),
+            relabel_batch=max(1, int(e("OMI_RELABEL_BATCH", "60"))),
+            relabel_rest=float(e("OMI_RELABEL_REST", "420")),
         )
 
 
@@ -123,6 +133,8 @@ class Metrics:
         self.speakers = {"matched": 0, "unmatched": 0}
         self.voice = {"enrolled": 0, "removed": 0, "rejected": 0}
         self.relabel = {"changed": 0, "unchanged": 0, "failed": 0}
+        self.relabel_remaining = 0
+        self.relabel_resting = 0
         self.media = {"marked": 0, "unmarked": 0}
         self.pending_chunks = 0
         self.pending_audio_seconds = 0.0
@@ -187,6 +199,14 @@ class Metrics:
             ]
             out += [f'omi_worker_relabel_total{{result="{k}"}} {v}' for k, v in self.relabel.items()]
             out += [
+                "# HELP omi_worker_relabel_remaining Older transcripts the relabel backfill has yet to check.",
+                "# TYPE omi_worker_relabel_remaining gauge",
+                f"omi_worker_relabel_remaining {self.relabel_remaining}",
+                "# HELP omi_worker_relabel_resting 1 while the backfill pauses so the speech backend can unload.",
+                "# TYPE omi_worker_relabel_resting gauge",
+                f"omi_worker_relabel_resting {self.relabel_resting}",
+            ]
+            out += [
                 "# HELP omi_worker_media_marks_total Transcripts (un)marked as probably media.",
                 "# TYPE omi_worker_media_marks_total counter",
             ]
@@ -228,9 +248,12 @@ def multipart(fields: dict[str, str | list[str]], file_name: str, file_bytes: by
 
 
 class SpeechClient:
-    def __init__(self, settings: Settings, metrics: Metrics) -> None:
+    def __init__(self, settings: Settings, metrics: Metrics, clock=time.time) -> None:
         self.s = settings
         self.metrics = metrics
+        self.clock = clock
+        # When the last call to the speech service ended; the relabel rest counts from it.
+        self.last_call = 0.0
 
     def _post(self, endpoint: str, fields: dict, audio: bytes) -> dict:
         body, ctype = multipart({"model": self.s.model, **fields}, "chunk.ogg", audio)
@@ -246,10 +269,14 @@ class SpeechClient:
             raise SpeechUnavailable(f"{endpoint} answered {err.code}") from err
         except (urllib.error.URLError, TimeoutError, ConnectionError) as err:
             raise SpeechUnavailable(f"{endpoint}: {err}") from err
+        except http.client.HTTPException as err:
+            # IncompleteRead, BadStatusLine: the backend died mid-response (an OOM kill).
+            raise SpeechUnavailable(f"{endpoint}: {type(err).__name__}") from err
         except json.JSONDecodeError as err:
             raise SpeechUnavailable(f"{endpoint}: response is not JSON") from err
         finally:
             self.metrics.request(endpoint.rsplit("/", 1)[-1], time.monotonic() - started)
+            self.last_call = self.clock()
         return payload
 
     def transcribe(self, audio: bytes) -> dict:
@@ -837,7 +864,9 @@ class Worker:
 
     def relabel_pass(self, now: float) -> None:
         """After a registry change, re-check older transcripts, newest first,
-        a few diarizations per idle scan. Progress: speakers/relabel.json."""
+        a few diarizations per idle scan, in batches of relabel_batch calls
+        with a rest of relabel_rest seconds without speech calls between them
+        (Settings). Progress and pacing: speakers/relabel.json."""
         state_path = self.s.data / "speakers" / "relabel.json"
         rid = registry_id(self.registry_path) or "none"
         try:
@@ -849,8 +878,11 @@ class Worker:
         except ValueError:
             state = {}
         if state.get("registry") != rid:
-            state = {"registry": rid, "checked": [], "changed": 0, "failed": 0, "started_at": now}
+            # A new registry restarts the backfill, not the batch: the backend has not unloaded.
+            pacing = {k: state[k] for k in ("batch_calls", "last_call") if k in state}
+            state = {"registry": rid, "checked": [], "changed": 0, "failed": 0, "started_at": now, **pacing}
         if state.get("done"):
+            self.metrics.relabel_remaining = self.metrics.relabel_resting = 0
             return
         gone = deleted_ids(self.s.data)
         checked = set(state["checked"])
@@ -858,11 +890,20 @@ class Worker:
                        if not p.name.startswith(("_", ".")) and p.stem not in gone and p.stem not in checked),
                       key=lambda p: (p.parent.name, p.name), reverse=True)
         state["total"] = len(checked) + len(docs)
+        self.metrics.relabel_remaining = len(docs)
+        # Any speech call, live ones included, keeps the backend loaded; a restart keeps last_call.
+        state.setdefault("batch_calls", 0)
+        if now - max(state.get("last_call", 0.0), self.speech.last_call) >= self.s.relabel_rest:
+            state["batch_calls"] = 0
+        full = state["batch_calls"] >= self.s.relabel_batch
+        self.metrics.relabel_resting = int(full and bool(docs))
+        if full:
+            return
         registry = load_registry(self.registry_path)
         has_prints = bool(registry and any(s.get("embeddings") for s in registry["speakers"]))
         calls = 0
         for p in docs:
-            if calls >= RELABEL_PER_SCAN:
+            if calls >= RELABEL_PER_SCAN or state["batch_calls"] >= self.s.relabel_batch:
                 break
             try:
                 result = self.relabel_doc(p, registry, rid, has_prints)
@@ -870,17 +911,25 @@ class Worker:
                 result = "failed"
             if result != "skipped":
                 calls += 1
+                state["batch_calls"] += 1
                 self.metrics.bump(self.metrics.relabel, result)
             if result in ("changed", "failed"):
                 state[result] += 1
             state["checked"].append(p.stem)
+            state["last_call"] = max(state.get("last_call", 0.0), self.speech.last_call)
             state["updated_at"] = time.time()
             _write_atomic(state_path, json.dumps(state).encode())
-            if result != "skipped" and calls < RELABEL_PER_SCAN:
+            self.metrics.relabel_remaining -= 1
+            if result != "skipped" and calls < RELABEL_PER_SCAN and state["batch_calls"] < self.s.relabel_batch:
                 time.sleep(self.s.pause)
         if len(state["checked"]) >= state["total"]:
             state.update(done=True, finished_at=time.time())
             _write_atomic(state_path, json.dumps(state).encode())
+            self.metrics.relabel_remaining = 0
+        elif state["batch_calls"] >= self.s.relabel_batch:
+            self.metrics.relabel_resting = 1
+            log.info("relabel batch of %d done, resting %ds so the speech backend can unload",
+                     state["batch_calls"], self.s.relabel_rest)
 
     def relabel_doc(self, path: Path, registry: dict | None, rid: str, has_prints: bool,
                     diarization: dict | None = None) -> str:

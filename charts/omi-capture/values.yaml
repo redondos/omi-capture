@@ -86,6 +86,12 @@ worker:
   # Seconds between inbox drains (the dashboard shows the countdown).
   batchInterval: 1800
   speakerThreshold: 0.5
+  # Relabel backfill (older transcripts re-checked after a voice is named): this many
+  # diarizations, then a rest of relabelRest seconds with no speech call. Keep relabelRest
+  # above the speech service's idle unload timeout (LOCALAI_WATCHDOG_IDLE_TIMEOUT), so the
+  # backend unloads and frees what it grew during the batch (server/README.md).
+  relabelBatch: 60
+  relabelRest: 420
   # Appended to each transcript's footer, e.g. a known limit of the model.
   transcriptNote: ""
   podAnnotations: {}

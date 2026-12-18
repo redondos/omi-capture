@@ -45,6 +45,8 @@ Objects are named after the release: with release `omi` you get `omi-ingest`, `o
 | `worker.modelLabel` | `unknown` | Written into every transcript |
 | `worker.transcriptNote` | empty | Appended to each transcript's footer |
 | `worker.batchInterval` | `1800` | Seconds between inbox drains |
+| `worker.relabelBatch` | `60` | Relabel diarizations before the backfill rests |
+| `worker.relabelRest` | `420` | Seconds without speech calls between relabel batches; above the speech idle unload timeout |
 | `dashboard.prometheusUrl` | empty | Status, battery history and alerts in the dashboard |
 | `ingress.enabled`, `ingress.className`, `ingress.hosts`, `ingress.tls` | on, empty, `omi.example.com`, none | Routes `/v2/chunks` and `/v2/heartbeat` to ingest and the rest to the dashboard |
 | `archive.enabled`, `archive.bucket`, `archive.publicKey` | off | B2 archive; `publicKey` is the owner's X25519 key (base64) |
