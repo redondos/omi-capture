@@ -45,6 +45,10 @@ spec:
               value: {{ .Values.worker.batchInterval | toString | quote }}
             - name: OMI_SPEAKER_THRESHOLD
               value: {{ .Values.worker.speakerThreshold | toString | quote }}
+            - name: OMI_RELABEL_BATCH
+              value: {{ .Values.worker.relabelBatch | toString | quote }}
+            - name: OMI_RELABEL_REST
+              value: {{ .Values.worker.relabelRest | toString | quote }}
             - name: OMI_TZ
               value: {{ .Values.timezone | quote }}
             {{- with .Values.worker.transcriptNote }}

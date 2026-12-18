@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import socket
 import tempfile
@@ -55,6 +56,9 @@ DIARIZATION = {
 class FakeSpeech:
     def __init__(self):
         self.status = 200
+        # Per-request overrides, consumed in order: an HTTP status, or "drop" for a
+        # response cut off mid-body (the backend killed while answering).
+        self.script = []
         self.requests = []
         self.diarization = DIARIZATION
         outer = self
@@ -66,8 +70,15 @@ class FakeSpeech:
             def do_POST(self):
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 outer.requests.append((self.path, body))
-                if outer.status != 200:
-                    self.send_response(outer.status)
+                status = outer.script.pop(0) if outer.script else outer.status
+                if status == "drop":
+                    self.send_response(200)
+                    self.send_header("Content-Length", "1000")
+                    self.end_headers()
+                    self.wfile.write(b"{")
+                    return
+                if status != 200:
+                    self.send_response(status)
                     self.end_headers()
                     return
                 payload = {"/v1/audio/transcriptions": TRANSCRIPTION,
@@ -783,12 +794,121 @@ class VoiceTest(WorkerCase):
         self.assertEqual(self.registry()["speakers"], [])
         self.assertEqual((self.names(first), self.names(second)), (["Speaker 1", "Speaker 2"],) * 2)
 
+    def paced(self, batch):
+        """A worker whose speech client reads self.t, so rests need no real sleep."""
+        self.t = time.time()
+        s = dataclasses.replace(self.settings, relabel_batch=batch, relabel_rest=420)
+        self.worker = worker.Worker(s, self.metrics, worker.SpeechClient(s, self.metrics, clock=lambda: self.t))
+        self.worker.last_batch = self.t + 10**6
+
+    def scan(self, at):
+        self.t = at
+        self.speech.requests.clear()
+        self.worker.run_once(now=at)
+        return [p for p, _ in self.speech.requests]
+
+    def relabel_state(self):
+        return json.loads((self.data / "speakers" / "relabel.json").read_text())
+
+    def test_backfill_rests_after_a_batch_while_live_work_goes_on(self):
+        docs = self.transcribe(5)
+        self.paced(batch=2)
+        t0 = self.t
+        self.enroll(docs[0])
+
+        self.assertEqual(self.scan(t0), ["/v1/audio/diarization"] * 3)  # enrollment, then a batch of 2
+        self.assertEqual(self.relabel_state()["batch_calls"], 2)
+        self.assertEqual((self.metrics.relabel_resting, self.metrics.relabel_remaining), (1, 3))
+        self.assertIn("omi_worker_relabel_resting 1", self.metrics.render())
+
+        self.assertEqual(self.scan(t0 + 419), [])
+
+        transcribed = self.metrics.chunks["transcribed"]
+        put_chunk(self.inbox)
+        self.worker.last_batch = 0
+        rid = self.enroll(docs[0], speaker=0, name="Bea")
+        self.assertEqual(self.scan(t0 + 419), ["/v1/audio/diarization", "/v1/audio/transcriptions",
+                                               "/v1/audio/diarization"])
+        self.assertEqual(self.result(rid)["status"], "ok")
+        self.assertEqual(self.metrics.chunks["transcribed"], transcribed + 1)
+        self.assertEqual(self.relabel_state()["batch_calls"], 2)  # the registry changed, the batch did not
+        self.worker.last_batch = self.t + 10**6
+
+        self.assertEqual(self.scan(t0 + 419 + 419), [])  # the rest counts from the live calls
+        self.assertEqual(self.scan(t0 + 419 + 420), ["/v1/audio/diarization"] * 2)
+        self.assertEqual(self.relabel_state()["batch_calls"], 2)
+        self.assertEqual(self.scan(t0 + 419 + 420 + 420), ["/v1/audio/diarization"] * 2)
+        self.assertEqual(self.scan(t0 + 419 + 420 + 840), [])
+        self.assertTrue(self.relabel_state()["done"])
+        self.assertEqual((self.metrics.relabel_resting, self.metrics.relabel_remaining), (0, 0))
+        self.assertEqual(self.metrics.relabel["failed"], 0)
+
+    def test_a_restarted_worker_keeps_resting_and_resumes_where_it_stopped(self):
+        docs = self.transcribe(4)
+        self.paced(batch=2)
+        t0 = self.t
+        self.enroll(docs[0])
+        self.scan(t0)
+        checked = list(self.relabel_state()["checked"])
+
+        self.paced(batch=2)  # a new process: no memory of the last speech call
+        self.assertEqual(self.scan(t0 + 300), [])
+        self.assertEqual(self.scan(t0 + 420), ["/v1/audio/diarization"])
+        state = self.relabel_state()
+        self.assertEqual(state["checked"][:len(checked)], checked)
+        self.assertTrue(state["done"])
+        self.assertEqual(self.metrics.relabel["changed"] + self.metrics.relabel["unchanged"], 3)
+
+    def test_one_failed_backfill_diarization_is_retried_not_counted(self):
+        docs = self.transcribe(3)
+        self.enroll(docs[0])
+        self.speech.script = [200, 500]  # the enrollment, then the backend dies on the first relabel
+        now = time.time()
+        self.worker.run_once(now=now)
+
+        path = self.data / "speakers" / "relabel.json"
+        state = self.relabel_state() if path.exists() else {"checked": [], "failed": 0}
+        self.assertEqual((state["failed"], self.metrics.relabel["failed"]), (0, 0))
+        self.assertNotIn(docs[1].stem, state["checked"])
+        self.assertNotIn(docs[2].stem, state["checked"])
+        self.assertEqual(self.names(docs[1]), ["Speaker 1", "Speaker 2"])
+        self.speech.requests.clear()
+        self.worker.run_once(now=now + 59)
+        self.assertEqual(self.speech.requests, [])  # backing off
+
+        self.worker.run_once(now=now + 61)
+        self.assertTrue(self.relabel_state()["done"])
+        self.assertEqual((self.names(docs[1]), self.names(docs[2])), (["Speaker 1", "Angelo"],) * 2)
+        self.assertEqual(self.metrics.relabel["failed"], 0)
+
     def test_nothing_enrolled_ever_means_no_relabel_work(self):
         self.transcribe(2)
         self.speech.requests.clear()
         self.worker.run_once(now=time.time())
         self.assertEqual(self.speech.requests, [])
         self.assertFalse((self.data / "speakers").exists())
+
+
+class TransientSpeechFailureTest(WorkerCase):
+    def test_live_chunk_survives_dropped_and_failed_responses_with_backoff(self):
+        put_chunk(self.inbox)
+        self.speech.script = ["drop", "drop", 200, 502, 500]  # the third scan fails on diarization
+        now = time.time()
+        for wait in (0, 60, 120, 240):
+            now += wait
+            self.worker.run_once(now=now)
+            self.assertEqual(len(list(self.inbox.rglob("*.ogg"))), 1)
+            self.assertEqual(self.worker.attempts, {})
+        self.assertEqual(self.metrics.chunks["speech_error"], 4)
+        self.assertEqual((self.metrics.chunks["failed"], self.metrics.chunks["quarantined"]), (0, 0))
+        self.assertFalse((self.data / "failed").exists())
+
+        self.speech.requests.clear()
+        self.worker.run_once(now=now + 479)
+        self.assertEqual(self.speech.requests, [])
+        self.worker.run_once(now=now + 480)
+        self.assertEqual(self.metrics.chunks["transcribed"], 1)
+        self.assertEqual(list(self.inbox.rglob("*.*")), [])
 
 
 class LayoutTest(unittest.TestCase):
