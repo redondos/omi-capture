@@ -328,14 +328,16 @@ def overlap(a: list[tuple[float, float]], b: list[tuple[float, float]]) -> float
     return sum(max(0.0, min(a1, b1) - max(a0, b0)) for a0, a1 in a for b0, b1 in b)
 
 
-def match_old_speakers(turns: list[dict], diarization: dict) -> dict[int, tuple[int, float]]:
+def match_old_speakers(words: list[dict], diarization: dict) -> dict[int, tuple[int, float]]:
     """Map each transcript speaker index to the speaker of a fresh diarization
-    of the same audio that overlaps its turns most: (new index, share of its
-    time covered). A re-run need not number speakers the same way."""
+    of the same audio that overlaps its words most: (new index, share of its
+    spoken time covered). Words, not turns: a turn runs from its first word to
+    its last, so its pauses would count as time the voice was not found.
+    A re-run need not number speakers the same way."""
     spans: dict[int, list[tuple[float, float]]] = {}
-    for t in turns:
-        if t.get("speaker") is not None:
-            spans.setdefault(t["speaker"], []).append((float(t["start"]), float(t["end"])))
+    for w in words:
+        if w.get("speaker") is not None:
+            spans.setdefault(w["speaker"], []).append((float(w["start"]), float(w["end"])))
     new: dict[int, list[tuple[float, float]]] = {}
     for t0, t1, spk in diar_turns(diarization):
         new.setdefault(spk, []).append((t0, t1))
@@ -350,12 +352,12 @@ def match_old_speakers(turns: list[dict], diarization: dict) -> dict[int, tuple[
     return out
 
 
-def rename(old_speakers: list[dict], turns: list[dict], diarization: dict, registry: dict | None,
+def rename(old_speakers: list[dict], words: list[dict], diarization: dict, registry: dict | None,
            threshold: float) -> list[dict]:
     """Speakers of a filed transcript renamed from a fresh diarization; turns
     and words stay as they are. A name goes to one old speaker at most."""
     fresh = name_speakers(diarization, registry, threshold)
-    mapped = match_old_speakers(turns, diarization)
+    mapped = match_old_speakers(words, diarization)
     claims: dict[str, tuple[float, int, float | None]] = {}
     for old, (spk, share) in mapped.items():
         name, score = fresh.get(spk, ("", None))
@@ -778,7 +780,7 @@ class Worker:
         if not turns:
             raise BadChunk("that speaker says nothing in this recording")
         diarization = self.speech.diarize(self.read_audio(day, cid, doc))
-        found = match_old_speakers(turns, diarization).get(idx)
+        found = match_old_speakers(doc.get("words") or [], diarization).get(idx)
         if not found or found[1] < 0.5:
             raise BadChunk("could not find that voice again in the audio")
         profiles = diarization.get("speaker_profiles") or {}
@@ -893,7 +895,7 @@ class Worker:
             if not matched and not (has_prints and any(not s.get("matched") for s in speakers)):
                 return "skipped"
             diarization = self.speech.diarize(self.read_audio(path.parent.name, path.stem, doc))
-        new = rename(speakers, doc.get("turns") or [], diarization, registry, self.s.threshold)
+        new = rename(speakers, doc.get("words") or [], diarization, registry, self.s.threshold)
         if [(s["name"], s["matched"]) for s in new] == [(s.get("name"), bool(s.get("matched"))) for s in speakers]:
             return "unchanged"
         if path.stem in deleted_ids(self.s.data):

@@ -527,15 +527,16 @@ class MediaTest(WorkerCase):
 
 
 class RenameTest(unittest.TestCase):
-    TURNS = [{"speaker": 0, "start": 0.0, "end": 0.8}, {"speaker": 1, "start": 1.2, "end": 2.0}]
+    WORDS = [{"speaker": 0, "start": 0.0, "end": 0.32}, {"speaker": 0, "start": 0.32, "end": 0.8},
+             {"speaker": 1, "start": 1.2, "end": 1.5}, {"speaker": 1, "start": 1.5, "end": 2.0}]
     OLD = [{"index": 0, "name": "Speaker 1", "matched": False}, {"index": 1, "name": "Speaker 2", "matched": False}]
 
     def test_old_speakers_map_by_time_not_by_number(self):
-        self.assertEqual({k: v[0] for k, v in worker.match_old_speakers(self.TURNS, SWAPPED).items()}, {0: 1, 1: 0})
+        self.assertEqual({k: v[0] for k, v in worker.match_old_speakers(self.WORDS, SWAPPED).items()}, {0: 1, 1: 0})
 
     def test_rename_names_the_old_speaker_whose_voice_matches(self):
         reg = {"encoder": ENCODER, "speakers": [{"name": "Angelo", "embeddings": [emb(1)]}]}
-        new = worker.rename(self.OLD, self.TURNS, SWAPPED, reg, 0.5)
+        new = worker.rename(self.OLD, self.WORDS, SWAPPED, reg, 0.5)
         self.assertEqual([(s["index"], s["name"], s["matched"]) for s in new],
                          [(0, "Speaker 1", False), (1, "Angelo", True)])
 
@@ -678,6 +679,23 @@ class VoiceTest(WorkerCase):
         self.worker.run_once(now=time.time())
         self.assertEqual(self.result(rid)["status"], "error")
         self.assertFalse((self.data / "speakers" / "registry.json").exists())
+
+    def test_a_voice_that_pauses_mid_turn_is_found_again(self):
+        [path] = self.transcribe()
+        doc = json.loads(path.read_text())
+        # Speaker 2 says two words 3.5 s apart: 0.6 s of speech in a 4.1 s turn.
+        doc["words"][3].update(start=5.0, end=5.3)
+        doc["turns"][1]["end"] = 5.3
+        path.write_text(json.dumps(doc))
+        self.speech.diarization = {
+            "segments": [{"label": "0", "start": 0.0, "end": 0.9}, {"label": "1", "start": 1.1, "end": 1.6},
+                         {"label": "1", "start": 4.9, "end": 5.4}],
+            "speaker_profiles": DIARIZATION["speaker_profiles"],
+        }
+        rid = self.enroll(path)
+        self.worker.run_once(now=time.time())
+        self.assertEqual(self.result(rid)["status"], "ok")
+        self.assertEqual(self.names(path), ["Speaker 1", "Angelo"])
 
     def test_recording_deleted_during_relabel_is_not_rewritten(self):
         first, second = self.transcribe(2)
