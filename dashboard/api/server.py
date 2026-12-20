@@ -18,7 +18,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from auth import Auth, AuthConfig, AuthError
 from prom import Prom
@@ -31,6 +31,18 @@ STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript", "
                 ".svg": "image/svg+xml", ".woff2": "font/woff2", ".woff": "font/woff", ".png": "image/png",
                 ".ico": "image/x-icon", ".json": "application/json", ".webmanifest": "application/manifest+json"}
 INLINE_SCRIPT = re.compile(rb"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", re.S)
+ZONE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_+\-]*(/[A-Za-z0-9_+\-]+){0,2}$")
+
+
+def viewer_zone(name: str | None, default: ZoneInfo) -> ZoneInfo:
+    """The browser's IANA zone from X-Omi-TZ (API.md), or `default` when it
+    is absent, malformed or unknown to this image's tzdata."""
+    if not name or len(name) > 64 or not ZONE_NAME.match(name):
+        return default
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return default
 
 
 class App:
@@ -61,7 +73,7 @@ class App:
         self.sizes = {"audio_bytes": dir_bytes(d / "audio"), "transcripts_bytes": dir_bytes(d / "transcripts"),
                       "inbox_bytes": dir_bytes(d / "inbox")}
 
-    def status(self) -> dict:
+    def status(self, tz: ZoneInfo) -> dict:
         now = self.store.clock()
         hb = self.store.latest_heartbeat()
         alerts = self.prom.alerts()
@@ -87,7 +99,7 @@ class App:
             last_verify = self.prom.scalar(q.format("omi-archive-verify")) or None
             verify_ok = bool(last_verify and now - last_verify < 26 * 3600)
         return {
-            "now": now, "tz": str(self.store.tz), "device": device, "pipeline": pipeline,
+            "now": now, "tz": str(tz), "device": device, "pipeline": pipeline,
             "delay": self.store.delay(),
             "storage": {**self.sizes, "archive": {"last_run_at": last_run, "last_verify_at": last_verify,
                                                   "verify_ok": verify_ok,
@@ -97,8 +109,8 @@ class App:
             "sources": {"prometheus": "ok" if prom_ok else "unavailable"},
         }
 
-    def gap_classifier(self, local_day: str):
-        start, end = self.store.local_bounds(local_day)
+    def gap_classifier(self, local_day: str, tz: ZoneInfo):
+        start, end = self.store.local_bounds(local_day, tz)
         end = min(end, self.store.clock())
         if end <= start:
             return None
@@ -117,15 +129,15 @@ class App:
             return "unknown"
         return cause
 
-    def days(self, frm: str | None, to: str | None) -> dict:
-        today = datetime.fromtimestamp(self.store.clock(), self.store.tz).date()
+    def days(self, frm: str | None, to: str | None, tz: ZoneInfo) -> dict:
+        today = datetime.fromtimestamp(self.store.clock(), tz).date()
         end = date.fromisoformat(to) if to and DAY.match(to) else today
         start = date.fromisoformat(frm) if frm and DAY.match(frm) else end - timedelta(days=29)
         if (end - start).days > 61 or start > end:
             raise ValueError("range")
         out, d = [], end
         while d >= start:
-            out.append(self.store.day_overview(d.isoformat()))
+            out.append(self.store.day_overview(d.isoformat(), tz))
             d -= timedelta(days=1)
         return {"days": out}
 
@@ -253,17 +265,18 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
             if app.auth.session(sid) is None:
                 raise AuthError("auth")
             m = re.fullmatch(r"/api/chunks/([^/]+)(/audio)?", path)
+            tz = viewer_zone(self.headers.get("X-Omi-TZ"), app.store.tz)
             if method == "GET" and path == "/api/status":
-                return self._json(200, app.status())
+                return self._json(200, app.status(tz))
             if method == "GET" and path.startswith("/api/day/"):
                 day = path[len("/api/day/"):]
-                app.store.local_bounds(day)
-                return self._json(200, app.store.day_sheet(day, app.gap_classifier(day)))
+                app.store.local_bounds(day, tz)
+                return self._json(200, app.store.day_sheet(day, app.gap_classifier(day, tz), tz))
             if method == "GET" and path == "/api/days":
-                return self._json(200, app.days(q.get("from"), q.get("to")))
+                return self._json(200, app.days(q.get("from"), q.get("to"), tz))
             if method == "GET" and path == "/api/search":
                 limit = max(1, min(100, int(q.get("limit", "50"))))
-                return self._json(200, app.store.search(q.get("q", ""), q.get("before"), limit))
+                return self._json(200, app.store.search(q.get("q", ""), q.get("before"), limit, tz=tz))
             if method == "GET" and path == "/api/passkeys":
                 return self._json(200, {"passkeys": app.auth.passkeys()})
             if method == "POST" and path == "/api/transcribe-now":

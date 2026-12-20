@@ -1,5 +1,6 @@
-// Formatting helpers. Clock times and calendar days always use the API's
-// time zone (the `tz` field), never the browser's.
+// Formatting helpers. Clock times and calendar days use the `tz` the API
+// echoes: the browser's own zone, sent as X-Omi-TZ (api.ts), or the server's
+// OMI_TZ when the API does not know it. Days and times always agree.
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 

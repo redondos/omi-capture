@@ -161,16 +161,19 @@ class Store:
                 seen.setdefault(ref.chunk_id, (ref, state))
         return list(seen.values())
 
-    def local_bounds(self, local_day: str) -> tuple[float, float]:
+    # A local day is a calendar day in `tz`: the viewer's browser zone when the
+    # request names one (X-Omi-TZ, API.md), else the server's OMI_TZ.
+    def local_bounds(self, local_day: str, tz: ZoneInfo | None = None) -> tuple[float, float]:
         if not DAY.match(local_day):
             raise NotFound(local_day)
+        tz = tz or self.tz
         d = date.fromisoformat(local_day)
-        start = datetime(d.year, d.month, d.day, tzinfo=self.tz)
+        start = datetime(d.year, d.month, d.day, tzinfo=tz)
         end = start + timedelta(days=1)
-        return start.timestamp(), datetime(end.year, end.month, end.day, tzinfo=self.tz).timestamp()
+        return start.timestamp(), datetime(end.year, end.month, end.day, tzinfo=tz).timestamp()
 
-    def refs_for_local_day(self, local_day: str) -> list[tuple[ChunkRef, str]]:
-        start, end = self.local_bounds(local_day)
+    def refs_for_local_day(self, local_day: str, tz: ZoneInfo | None = None) -> list[tuple[ChunkRef, str]]:
+        start, end = self.local_bounds(local_day, tz)
         days = {datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d") for t in (start, end - 1)}
         refs = [r for d in sorted(days) for r in self.refs_for_utc_day(d)]
         return sorted((r for r in refs if start <= r[0].start_ts < end), key=lambda r: r[0].start_ts)
@@ -214,13 +217,14 @@ class Store:
         _atomic_write(cache, json.dumps({"key": key, "env": env}).encode())
         return env
 
-    def day_sheet(self, local_day: str, gap_cause=None) -> dict:
-        start, end = self.local_bounds(local_day)
+    def day_sheet(self, local_day: str, gap_cause=None, tz: ZoneInfo | None = None) -> dict:
+        tz = tz or self.tz
+        start, end = self.local_bounds(local_day, tz)
         now = self.clock()
         per_hour = 3600 // BUCKET_S
         trace: list[float | None] = [None] * (24 * per_hour)
         chunks, intervals = [], []
-        refs = self.refs_for_local_day(local_day)
+        refs = self.refs_for_local_day(local_day, tz)
         envs = self.envelopes([ref for ref, _ in refs])
         for (ref, state), env in zip(refs, envs):
             s = self.summary(ref, state)
@@ -246,7 +250,7 @@ class Store:
                              "cause": gap_cause(cursor, g_end) if gap_cause else "unknown"})
             cursor = max(cursor, b)
         return {
-            "date": local_day, "tz": str(self.tz), "start_ts": start, "end_ts": end, "now": now,
+            "date": local_day, "tz": str(tz), "start_ts": start, "end_ts": end, "now": now,
             "bucket_s": BUCKET_S, "hours": hours, "chunks": chunks, "gaps": gaps,
             "totals": {"chunks": len(chunks),
                        "audio_seconds": round(sum(c["audio_seconds"] for c in chunks), 3),
@@ -254,12 +258,12 @@ class Store:
                        "waiting": sum(1 for c in chunks if c["state"] == "waiting")},
         }
 
-    def day_overview(self, local_day: str) -> dict:
-        start, _ = self.local_bounds(local_day)
+    def day_overview(self, local_day: str, tz: ZoneInfo | None = None) -> dict:
+        start, _ = self.local_bounds(local_day, tz)
         cover = [0.0] * 24
         n, audio, words, waiting, failed = 0, 0.0, 0, 0, 0
         manifests: dict[str, dict] = {}
-        for ref, state in self.refs_for_local_day(local_day):
+        for ref, state in self.refs_for_local_day(local_day, tz):
             n += 1
             waiting += state == "waiting"
             failed += state == "failed"
@@ -429,11 +433,13 @@ class Store:
                        "finished_at": state.get("finished_at")}
         return {"names": names, "pending": pending, "results": results[:20], "relabel": relabel}
 
-    def search(self, q: str, before: str | None, limit: int = 50, max_days: int = 60) -> dict:
+    def search(self, q: str, before: str | None, limit: int = 50, max_days: int = 60,
+               tz: ZoneInfo | None = None) -> dict:
         needle = fold(q.strip())
         if len(needle) < 2:
             raise ValueError("query too short")
-        today = datetime.fromtimestamp(self.clock(), self.tz).date()
+        tz = tz or self.tz
+        today = datetime.fromtimestamp(self.clock(), tz).date()
         cursor = date.fromisoformat(before) if before and DAY.match(before) else today + timedelta(days=1)
         results: list[dict] = []
         oldest = self._oldest_day()
@@ -444,7 +450,7 @@ class Store:
                 cursor = None
                 break
             scanned += 1
-            for ref, state in reversed(self.refs_for_local_day(cursor.isoformat())):
+            for ref, state in reversed(self.refs_for_local_day(cursor.isoformat(), tz)):
                 if state != "transcribed":
                     continue
                 doc = self._doc(self._paths(ref)["transcript"]) or {}

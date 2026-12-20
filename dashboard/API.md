@@ -2,8 +2,12 @@
 
 The Svelte app (`dashboard/web`) and the Python API (`dashboard/api`) both
 follow this file. JSON over HTTPS, same origin, under `/api`. Timestamps are
-Unix seconds (float). Local days are `America/New_York` (the `tz` field);
-the NAS stores by UTC date, the API converts.
+Unix seconds (float). Local days are in the viewer's time zone: the app sends
+the browser's IANA zone on every request as `X-Omi-TZ: Europe/Madrid`, and the
+API cuts days in it and echoes it as `tz`. Without the header, or with one the
+API does not know, it uses its own `OMI_TZ` (`America/New_York` below). The
+app formats every clock time and date in the echoed `tz`. The NAS stores by
+UTC date, the API converts.
 
 Every endpoint except `/api/auth/*` needs a session cookie (`omi_session`,
 HttpOnly, Secure, SameSite=Strict). Without it: `401 {"error":"auth"}` and the

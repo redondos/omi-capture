@@ -36,6 +36,10 @@ export function describe(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+// The browser's IANA zone. The API cuts local days in it and echoes it as
+// `tz`, which every clock time and date is formatted in (format.ts).
+const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 let onSignedOut: () => void = () => {};
 
 /** Called when any endpoint outside /api/auth answers 401. */
@@ -49,6 +53,7 @@ async function request<T>(
   opts: { body?: unknown; headers?: Record<string, string> } = {},
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json', ...opts.headers };
+  if (browserZone) headers['X-Omi-TZ'] = browserZone;
   // Every mutating request carries the CSRF header.
   if (method !== 'GET') headers['X-Omi-CSRF'] = '1';
   let body: string | undefined;

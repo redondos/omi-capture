@@ -440,6 +440,22 @@ class TestApi(Base):
                          {flagged: True, ruled_out: False, self.loud_id: False, self.quiet_id: False,
                           self.wait_id: False})
 
+    def test_days_follow_the_browser_zone_and_fall_back_to_the_server_zone(self):
+        self.enroll()
+        madrid = {"X-Omi-TZ": "Europe/Madrid"}
+        self.assertEqual(self.c.req("GET", "/api/status", headers=madrid)[1]["tz"], "Europe/Madrid")
+        _, dec1, _ = self.c.req("GET", "/api/day/2026-12-01", headers=madrid)
+        _, dec2, _ = self.c.req("GET", "/api/day/2026-12-02", headers=madrid)
+        self.assertEqual((dec1["tz"], dec1["start_ts"]),
+                         ("Europe/Madrid", datetime(2026, 12, 1, tzinfo=ZoneInfo("Europe/Madrid")).timestamp()))
+        self.assertGreater(dec1["hours"][16]["trace"][0], 0.8)  # 10:00 in New York
+        self.assertEqual([c["id"] for c in dec2["chunks"]], [self.wait_id])  # 20:30 New York, 02:30 next day
+        _, days, _ = self.c.req("GET", "/api/days?from=2026-12-01&to=2026-12-02", headers=madrid)
+        self.assertEqual([(d["date"], d["chunks"]) for d in days["days"]], [("2026-12-02", 1), ("2026-12-01", 2)])
+        for bad in ("../../etc/passwd", "/etc/localtime", "Mars/Olympus_Mons", "x" * 80):
+            _, day, _ = self.c.req("GET", "/api/day/2026-12-01", headers={"X-Omi-TZ": bad})
+            self.assertEqual((day["tz"], len(day["chunks"])), ("America/New_York", 3), bad)
+
     def test_search_is_accent_and_case_insensitive_and_offsets_hit_the_match(self):
         self.enroll()
         code, res, _ = self.c.req("GET", "/api/search?q=mazatlan%20AYER")
