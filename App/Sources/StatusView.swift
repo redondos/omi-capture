@@ -5,6 +5,9 @@ struct StatusView: View {
     let engine: CaptureEngine
     @State private var pairing = false
     @State private var unpairError: String?
+    // Both actions sit in a scrolling list and are easy to hit by mistake, so each asks first.
+    @State private var confirmingForget = false
+    @State private var confirmingUnpair = false
 
     var body: some View {
         NavigationStack {
@@ -41,7 +44,12 @@ struct StatusView: View {
                         LabeledContent("Last bookmark", value: bookmark.formatted(date: .omitted, time: .standard))
                     }
                     if engine.pendant != nil {
-                        Button("Forget this pendant", role: .destructive) { engine.forget() }
+                        Button("Forget this pendant", role: .destructive) { confirmingForget = true }
+                            .confirmationDialog("Forget this pendant?", isPresented: $confirmingForget, titleVisibility: .visible) {
+                                Button("Forget Pendant", role: .destructive) { engine.forget() }
+                            } message: {
+                                Text("Capture stops until you scan and choose a pendant again. Audio already on the phone stays and keeps uploading.")
+                            }
                     }
                 } footer: {
                     if engine.pendant != nil {
@@ -138,13 +146,18 @@ struct StatusView: View {
                     }
                     Button(engine.upload.server == nil ? "Pair with the server" : "Pair again") { pairing = true }
                     if engine.upload.server != nil {
-                        Button("Remove pairing", role: .destructive) {
-                            do {
-                                try engine.unpair()
-                            } catch {
-                                unpairError = error.localizedDescription
+                        Button("Remove pairing", role: .destructive) { confirmingUnpair = true }
+                            .confirmationDialog("Remove the pairing?", isPresented: $confirmingUnpair, titleVisibility: .visible) {
+                                Button("Remove Pairing", role: .destructive) {
+                                    do {
+                                        try engine.unpair()
+                                    } catch {
+                                        unpairError = error.localizedDescription
+                                    }
+                                }
+                            } message: {
+                                Text("Uploads stop until you paste the pairing again. Recordings stay on the phone and upload once it is paired.")
                             }
-                        }
                     }
                     if let unpairError {
                         Text(unpairError)
