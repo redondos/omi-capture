@@ -452,6 +452,9 @@ class TestApi(Base):
         self.assertEqual([c["id"] for c in dec2["chunks"]], [self.wait_id])  # 20:30 New York, 02:30 next day
         _, days, _ = self.c.req("GET", "/api/days?from=2026-12-01&to=2026-12-02", headers=madrid)
         self.assertEqual([(d["date"], d["chunks"]) for d in days["days"]], [("2026-12-02", 1), ("2026-12-01", 2)])
+        # Browsers send ICU's names, which can be tzdata links (Argentina comes as America/Mendoza).
+        _, linked, _ = self.c.req("GET", "/api/day/2026-12-01", headers={"X-Omi-TZ": "America/Mendoza"})
+        self.assertEqual(linked["tz"], "America/Mendoza")
         for bad in ("../../etc/passwd", "/etc/localtime", "Mars/Olympus_Mons", "x" * 80):
             _, day, _ = self.c.req("GET", "/api/day/2026-12-01", headers={"X-Omi-TZ": bad})
             self.assertEqual((day["tz"], len(day["chunks"])), ("America/New_York", 3), bad)
