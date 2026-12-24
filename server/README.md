@@ -89,12 +89,37 @@ reachable by the worker alone, and keep LocalAI's request logging off.
 | `OMI_MODEL_LABEL` | `unknown` | worker: written into each transcript, e.g. `parakeet-tdt-0.6b-v3` |
 | `OMI_BATCH_INTERVAL` | `1800` | worker: seconds between batches, so the speech model can unload |
 | `OMI_SPEAKER_THRESHOLD` | `0.5` | worker: cosine similarity needed to name a speaker |
+| `OMI_RELABEL_BATCH` | `60` | worker: diarizations the relabel backfill makes before it rests |
+| `OMI_RELABEL_REST` | `420` | worker: seconds without any speech call before the next relabel batch; keep it above the speech idle unload timeout (below) |
 | `OMI_TRANSCRIPT_NOTE` | unset | worker: appended to each transcript's footer, e.g. a known limit of the model for your language |
 | `OMI_TZ` | `UTC` | worker, dashboard: the zone that defines a "day" |
 | `OMI_ARCHIVE_PUBKEY` | required | archiver: base64 X25519 public key |
 | `OMI_B2_BUCKET`, `OMI_B2_SECRETS` | `omi-archive`, `/etc/omi-b2` | archiver |
 | `OMI_DASH_ORIGINS`, `OMI_DASH_RP_ID` | `https://omi.example.com`, `omi.example.com` | dashboard: your hostname, for passkeys |
 | `OMI_DASH_SECRETS`, `OMI_PROM_URL` | `/etc/omi-dashboard`, unset | dashboard |
+
+### Relabel pacing
+
+Naming a voice makes the worker re-check older transcripts, one diarization each, newest first
+(`speakers/relabel.json`; metrics `omi_worker_relabel_total`, `omi_worker_relabel_remaining`,
+`omi_worker_relabel_resting`). LocalAI's parakeet-cpp backend (v4.12.1) keeps about 10 MB of
+anonymous memory per diarization and returns it only when its idle watchdog unloads the backend
+(`LOCALAI_WATCHDOG_IDLE_TIMEOUT`, 5 min in the speech chart). A backfill that never pauses keeps the
+backend loaded and its memory growing until the kernel kills it.
+
+So the backfill runs `OMI_RELABEL_BATCH` diarizations, then waits until `OMI_RELABEL_REST` seconds
+have passed since the worker's last speech call of any kind; only then does the backend count as
+unloaded and the next batch starts. `OMI_RELABEL_REST` must exceed the idle timeout plus the
+watchdog's check interval: 420 s against 300 s. The batch size sets the peak: a fresh backend
+loads at about 1.3 GiB and reached 2.2 GiB after ~5 min of back-to-back calls, so 60 calls stay
+near 2.5 GiB, about 3 GiB with a live batch in the same window. The batch count and the time of
+the last call are kept in `relabel.json`, so a restart or a new voice name does not skip a rest.
+Live chunks and voice requests are not paced; they run before the backfill on every scan, and
+the rest counts from their calls too.
+
+A failed speech call (5xx, a dropped connection, a cut-off response) never marks a transcript as
+checked or counts a chunk attempt: the worker backs off (1, 2, 4 ... min, at most
+`OMI_BATCH_INTERVAL`) and retries the same work.
 
 ## Secrets
 
